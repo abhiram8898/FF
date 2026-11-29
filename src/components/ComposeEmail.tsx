@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Paperclip, Send } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { isEmail, splitEmails } from "@/lib/utils";
+import { isEmail, isHtml, splitEmails, textToHtml } from "@/lib/utils";
+import { MailBody } from "./mailbody";
 import type { MailDraft } from "@/lib/types";
 import { Button, Field, Input, Modal, Textarea } from "./ui";
 
@@ -16,6 +17,7 @@ export function ComposeEmail({
   initial,
   attachments = [],
   note,
+  appendix,
   sendLabel = "Send",
   onSend,
   onClose,
@@ -24,6 +26,8 @@ export function ComposeEmail({
   initial: Partial<MailDraft> & Pick<MailDraft, "to" | "subject" | "body">;
   attachments?: string[];
   note?: React.ReactNode;
+  /** HTML sent under the message as part of the body (e.g. the quotation's rate table), shown read-only */
+  appendix?: string;
   sendLabel?: string;
   onSend: (mail: MailDraft) => void;
   onClose: () => void;
@@ -48,7 +52,7 @@ export function ComposeEmail({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!valid} onClick={() => onSend({ to: splitEmails(to), cc, bcc, subject, body })}>
+          <Button disabled={!valid} onClick={() => onSend({ to: splitEmails(to), cc, bcc, subject, body: appendix ? `${isHtml(body) ? body : textToHtml(body)}${appendix}` : body })}>
             <Send size={14} /> {sendLabel}
           </Button>
         </>
@@ -76,6 +80,14 @@ export function ComposeEmail({
         <Field label="Email Body *">
           <Textarea rows={11} value={body} onChange={(e) => setBody(e.target.value)} />
         </Field>
+        {appendix && (
+          <div>
+            <div className="mb-1 text-xs font-medium text-slate-700">Included in the email body</div>
+            <div className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white p-3">
+              <MailBody body={appendix} />
+            </div>
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {attachments.map((a) => (

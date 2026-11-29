@@ -9,6 +9,7 @@ import type {
   BillStatus,
   Customer,
   CustomerType,
+  DimRow,
   Enquiry,
   EnquiryStatus,
   InvoiceStatus,
@@ -146,15 +147,55 @@ export function fmtPort(p?: Port) {
   return p ? `${p.name}-${p.code}-${p.country}`.toUpperCase() : "";
 }
 
-/** Volume in CBM: packages × L × W × H (cm) / 1,000,000 */
-export function volumeCbm(e: Pick<Enquiry, "packages" | "length" | "width" | "height">) {
-  return round4((e.packages * e.length * e.width * e.height) / 1_000_000);
+/** Cargo sizes: the dimension rows, or the single L × W × H with every package on older records */
+export type Cargo = Pick<Enquiry, "packages" | "length" | "width" | "height"> & { dimensions?: DimRow[] };
+
+/** The cargo's dimension rows; an older record's single size counts every package */
+export function dimRows(e: Cargo): DimRow[] {
+  if (e.dimensions?.length) return e.dimensions;
+  return [{ id: "dim-1", length: e.length || 0, width: e.width || 0, height: e.height || 0, packages: e.packages || 0 }];
 }
 
-/** Volumetric weight in kg: packages × L × W × H (cm) / divisor (IATA: 6000, configurable in Settings) */
-export function volumetricWeight(e: Pick<Enquiry, "packages" | "length" | "width" | "height">, divisor = 6000) {
-  return round2((e.packages * e.length * e.width * e.height) / (divisor || 6000));
+/** cm³ of all packages: Σ packages × L × W × H over the rows */
+const cubicCm = (e: Cargo) => dimRows(e).reduce((t, r) => t + (r.packages || 0) * (r.length || 0) * (r.width || 0) * (r.height || 0), 0);
+
+/** Volume in CBM: Σ packages × L × W × H (cm) / 1,000,000 */
+export function volumeCbm(e: Cargo) {
+  return round4(cubicCm(e) / 1_000_000);
 }
+
+/** Volumetric weight in kg: Σ packages × L × W × H (cm) / divisor (IATA: 6000, configurable in Settings) */
+export function volumetricWeight(e: Cargo, divisor = 6000) {
+  return round2(cubicCm(e) / (divisor || 6000));
+}
+
+/** Dimension rows as text: "48 x 35 x 27 cm x 50, 48 x 30 x 27 cm x 50" (rows without a size are left out) */
+export function fmtDims(e: Cargo, sep = " x ") {
+  return dimRows(e)
+    .filter((r) => r.length || r.width || r.height)
+    .map((r) => `${r.length}${sep}${r.width}${sep}${r.height} cm${r.packages ? `${sep}${r.packages}` : ""}`)
+    .join(", ");
+}
+
+/**
+ * Keeps the dimension rows adding up to the total package count: rows left without a size at the end are
+ * dropped, then a row for the remaining packages is added when the rows count fewer than the total
+ * (item 8: "auto-generate a new line for the balance"). `keep` is a row being edited, never dropped.
+ */
+export function balanceDims(rows: DimRow[], total: number, keep?: string): DimRow[] {
+  const out = [...rows];
+  const empty = (r: DimRow) => !r.length && !r.width && !r.height;
+  while (out.length > 1 && empty(out[out.length - 1]) && out[out.length - 1].id !== keep) out.pop();
+  // A single row with no size yet simply holds every package
+  if (out.length === 1 && empty(out[0])) return [{ ...out[0], packages: total }];
+  const counted = out.reduce((t, r) => t + (r.packages || 0), 0);
+  // Otherwise a new row holds the packages not counted yet
+  if (total > counted) out.push({ id: uid(), length: 0, width: 0, height: 0, packages: total - counted });
+  return out;
+}
+
+/** The legacy single-size fields follow the first dimension row */
+export const firstDim = (rows: DimRow[]) => ({ length: rows[0]?.length ?? 0, width: rows[0]?.width ?? 0, height: rows[0]?.height ?? 0 });
 
 /**
  * Suggested chargeable weight: the higher of gross and volumetric weight,
@@ -177,6 +218,14 @@ export function estimatedTotal(r: AirlineRate, chargeable: number) {
 }
 
 export const isRateValid = (r: AirlineRate) => r.validUntil >= today();
+
+/** "Lowest/kg": the valid rate(s) with the lowest N rate per kg on each route, ranked in INR */
+export function lowestPerKg(rates: AirlineRate[], currencies: { code: string; roe: number }[]) {
+  const inInr = (r: AirlineRate) => r.ratePerKg * (currencies.find((c) => c.code === r.currency)?.roe ?? 1);
+  const best = new Map<string, number>();
+  for (const r of rates.filter(isRateValid)) best.set(`${r.pol}-${r.pod}`, Math.min(best.get(`${r.pol}-${r.pod}`) ?? Infinity, inInr(r)));
+  return (r: AirlineRate) => isRateValid(r) && best.get(`${r.pol}-${r.pod}`) === inInr(r);
+}
 
 /** Valid rates for a route: master rate sheets, plus airline replies for this enquiry */
 export function ratesForRoute(rates: AirlineRate[], pol: string, pod: string, enquiryId?: string) {
@@ -266,8 +315,6 @@ export const DOCUMENT_STAGE_STATUSES: readonly JobStatus[] = ["AWB Executed, Pen
 export const JOB_STAGE_STATUSES: readonly EnquiryStatus[] = JOB_STATUSES.filter((s) => s !== "Cancelled");
 
 /** From the client's confirmation onwards the enquiry is fixed: the quotation and booking are built on it */
-const LOCKED_STATUSES: readonly EnquiryStatus[] = ["Waiting for Shipment Date", "Booking in Progress", "Booking Confirmed", ...JOB_STAGE_STATUSES];
-export const isEnquiryLocked = (e: Pick<Enquiry, "status">) => LOCKED_STATUSES.includes(e.status);
 
 /** Mail Box tags: customer mails are new enquiries, airline mails are responses to rate requests */
 export const MAIL_TAG = {
@@ -298,6 +345,30 @@ export function readFileAsDataUrl(file: File) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * A screenshot or photo as a stored document, scaled down (longest side 1600 px, JPEG) when it is bigger than
+ * the demo can keep, so tracking images always stay viewable.
+ */
+export async function imageToStoredDoc(file: File, title = ""): Promise<StoredDoc> {
+  let dataUrl = await readFileAsDataUrl(file);
+  let mime = file.type || "image/png";
+  if (dataUrl.length > MAX_KEPT_FILE * 1.33) {
+    const img = await new Promise<HTMLImageElement>((res, rej) => Object.assign(new Image(), { onload: function (this: HTMLImageElement) { res(this); }, onerror: rej, src: dataUrl }));
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(img.width * scale), height: Math.round(img.height * scale) });
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      mime = "image/jpeg";
+    }
+  }
+  const name = file.name || `screenshot-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+  return { id: uid(), title: title || name.replace(/\.[^.]+$/, ""), fileName: name, mime, size: Math.round((dataUrl.length * 3) / 4), dataUrl, uploadedAt: new Date().toISOString() };
 }
 
 /** Turns picked files into stored documents; files over MAX_KEPT_FILE keep only their name */
@@ -401,17 +472,23 @@ export const lineNet = (l: QuoteLine, roe: number) => round2((l.rate + l.markup)
 export const lineGst = (l: QuoteLine, roe: number) => round2((lineNet(l, roe) * l.gstPercent) / 100);
 export const lineTotal = (l: QuoteLine, roe: number) => round2(lineNet(l, roe) + lineGst(l, roe));
 
+/** The lines the customer sees: charges ticked "hide" are left out of the quotation they receive */
+export const quoteLines = (q: Pick<Quotation, "lines">) => q.lines.filter((l) => !l.hidden);
+
+/** Totals of the quotation as the customer sees it (hidden charges left out; `hidden` is their total) */
 export function quoteTotals(q: Pick<Quotation, "lines" | "roe">) {
   const sum = (lines: QuoteLine[], f: (l: QuoteLine, roe: number) => number) => round2(lines.reduce((s, l) => s + f(l, q.roe), 0));
-  const airline = q.lines.filter((l) => l.group === "Airline");
-  const agency = q.lines.filter((l) => l.group === "Agency");
+  const shown = quoteLines(q);
+  const airline = shown.filter((l) => l.group === "Airline");
+  const agency = shown.filter((l) => l.group === "Agency");
   return {
     airline: sum(airline, lineTotal),
     agency: sum(agency, lineTotal),
-    net: sum(q.lines, lineNet),
-    gst: sum(q.lines, lineGst),
-    grand: sum(q.lines, lineTotal),
-    profit: round2(q.lines.reduce((s, l) => s + l.markup * l.qty * q.roe, 0)),
+    net: sum(shown, lineNet),
+    gst: sum(shown, lineGst),
+    grand: sum(shown, lineTotal),
+    profit: round2(shown.reduce((s, l) => s + l.markup * l.qty * q.roe, 0)),
+    hidden: sum(q.lines.filter((l) => l.hidden), lineTotal),
   };
 }
 
@@ -429,6 +506,7 @@ export const STEPS = [
   "Merge Documents",
   "Send Pre-alert",
   "Complete",
+  "Shipment Tracking",
 ] as const;
 
 const STEP_INDEX: Record<EnquiryStatus, number> = {
@@ -627,6 +705,27 @@ export const bankLabel = (b: Pick<BankDetails, "bankName" | "bankBranch" | "acco
   `${b.bankName || "Bank"}${b.bankBranch ? `, ${b.bankBranch}` : ""} · A/C ••${b.accountNo.slice(-4) || "—"}${b.accountTitle ? ` (${b.accountTitle})` : ""}`;
 
 /** Saves a file the app made (PDF, Word, Excel, image) to the user's downloads */
+/** A stored file's data URL as a Blob, decoded straight away (no fetch), so it can open inside a click */
+export function dataUrlToBlob(dataUrl: string) {
+  const [head, body = ""] = dataUrl.split(",");
+  const mime = head.match(/^data:([^;,]+)/)?.[1] ?? "application/octet-stream";
+  const bin = head.includes(";base64") ? atob(body) : decodeURIComponent(body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+/** Opens an uploaded file in a new tab (PDF and images show in the browser; other types download) */
+export function openStoredDoc(d: Pick<StoredDoc, "dataUrl" | "fileName">) {
+  if (!d.dataUrl) return false;
+  const url = URL.createObjectURL(dataUrlToBlob(d.dataUrl));
+  const tab = window.open(url, "_blank", "noopener");
+  // Pop-ups blocked: fall back to downloading the file
+  if (!tab) downloadBlob(dataUrlToBlob(d.dataUrl), d.fileName);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return true;
+}
+
 export function downloadBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

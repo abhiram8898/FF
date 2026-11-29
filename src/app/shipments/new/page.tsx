@@ -4,8 +4,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { jobDraft, jobFromReservation, useLookups, useStore } from "@/lib/store";
-import { Empty, PageHeader, linkCls } from "@/components/ui";
+import { Card, Empty, PageHeader, linkCls } from "@/components/ui";
 import { BookingJobForm } from "@/components/BookingJobForm";
+import { WorkflowStepper, stageLinks } from "@/components/workflow";
 
 function NewBooking() {
   const router = useRouter();
@@ -28,7 +29,7 @@ function NewBooking() {
     return (
       <>
         <PageHeader back={{ href: `/reservations/${res.id}`, label: res.ref }} title="Activate Job" subtitle={`From reservation ${res.ref}. The reservation is linked, not copied.`} />
-        <BookingJobForm initial={jobFromReservation(state, res)} submitLabel="Create Job" onSubmit={(data, ref) => router.push(`/shipments/${actions.createJob(data, ref).id}`)} />
+        <BookingJobForm initial={jobFromReservation(state, res)} draftKey={`job:new:reservation:${res.id}`} submitLabel="Create Job" onSubmit={(data, ref) => router.push(`/shipments/${actions.createJob(data, ref).id}`)} />
       </>
     );
   }
@@ -39,7 +40,10 @@ function NewBooking() {
   return (
     <>
       <PageHeader back={{ href: "/shipments", label: "Job/Booking" }} title="Add Booking" subtitle={`From confirmed quotation ${q.ref}. Fields from the quotation can still be edited.`} />
-      <BookingJobForm initial={jobDraft(state, enq, q)} submitLabel="Create Job" onSubmit={(data, ref) => router.push(`/shipments/${actions.createJob(data, ref).id}`)} />
+      <Card className="mb-3" bodyClassName="px-2 py-3">
+        <WorkflowStepper status={enq.status} active={6} links={stageLinks(state, enq)} />
+      </Card>
+      <BookingJobForm initial={jobDraft(state, enq, q)} draftKey={`job:new:quotation:${q.id}`} submitLabel="Create Job" onSubmit={(data, ref) => router.push(`/shipments/${actions.createJob(data, ref).id}`)} />
     </>
   );
 }

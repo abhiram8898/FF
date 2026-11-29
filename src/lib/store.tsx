@@ -35,9 +35,11 @@ import type {
   Settings,
   State,
   StoredDoc,
+  TrackingEntry,
+  VersionEntry,
 } from "./types";
 import { JOB_STATUSES, NOTIFICATION_EVENTS, QUOTATION_STATUSES } from "./types";
-import { DOCUMENT_STAGE_STATUSES, addDays, awbLabel, awbNumber, billTotals, branchCode, buildQuoteLines, buildRef, fmtPort, isBillLocked, isHtml, joinAddress, omit, parseRate, round2, safeHttpUrl, textToHtml, today, uid, airlineEmailFor } from "./utils";
+import { DOCUMENT_STAGE_STATUSES, addDays, awbLabel, awbNumber, billTotals, branchCode, buildQuoteLines, buildRef, dimRows, firstDim, fmtDims, fmtPort, isBillLocked, isHtml, joinAddress, omit, parseRate, round2, safeHttpUrl, textToHtml, today, uid, airlineEmailFor } from "./utils";
 import { PageLoader } from "@/components/ui";
 
 // Bumped when the saved data's shape changes, so old demo data is reseeded
@@ -56,6 +58,12 @@ export function migrate(s: State): State {
   if (s.counters.hawb === undefined || s.counters.creditNote === undefined) s = { ...s, counters: { ...s.counters, hawb: s.counters.hawb ?? 0, creditNote: s.counters.creditNote ?? 0 } };
   // The single "Invoice Details" text on an AWB became Invoice Number + Invoice Date
   if (s.awbs.some((a) => a.invoiceNo === undefined)) s = { ...s, awbs: s.awbs.map((a) => (a.invoiceNo === undefined ? { ...a, invoiceNo: a.invoiceDetails, invoiceDate: "" } : a)) };
+  if (!Array.isArray(s.versions)) s = { ...s, versions: [] };
+  // IATA Code on a job used to be the airline's code; it is now the agent IATA code of the branch (item 11)
+  const branchIata = (name: string) => s.settings.branches.find((b) => b.name === name)?.iataCode || s.settings.company.iataCode || "";
+  const airlineCode = (j: Job) => !/\d/.test(j.iataCode) && j.iataCode.trim().length <= 3;
+  if (s.jobs.some((j) => !j.onBehalfOf || airlineCode(j)))
+    s = { ...s, jobs: s.jobs.map((j) => (!j.onBehalfOf || airlineCode(j) ? { ...j, onBehalfOf: j.onBehalfOf ?? j.branch, iataCode: airlineCode(j) ? branchIata(j.onBehalfOf ?? j.branch) : j.iataCode } : j)) };
   // Renamed job stages (enquiries mirror them): documents now go to the shipper as a pre-alert, and the
   // stage after the AWB is executed names both what happened and what is next
   const RENAMED: Record<string, JobStatus> = { "CHA Dispatch Pending": "Pre-alert Pending", "Pending Documents": "AWB Executed, Pending Documents" };
@@ -75,7 +83,7 @@ export function clearSavedData() {
 
 export type EnquiryInput = Omit<Enquiry, "id" | "no" | "ref" | "createdAt" | "status" | "statusAt" | "rateRequests">;
 export type RateInput = Omit<AirlineRate, "id" | "createdAt">;
-export type JobInput = Omit<Job, "id" | "ref" | "createdAt" | "statusAt" | "uploadCompletedAt" | "merged" | "dispatchedAt">;
+export type JobInput = Omit<Job, "id" | "ref" | "createdAt" | "statusAt" | "uploadCompletedAt" | "merged" | "dispatchedAt" | "tracking">;
 export type InvoiceInput = Omit<CustomerInvoice, "id" | "createdAt" | "status" | "statusAt" | "sentAt">;
 export type AwbInput = Omit<Awb, "id" | "status" | "statusAt" | "createdAt" | "sentAt">;
 export type CustomerInput = Omit<Customer, "id" | "address" | "contact" | "createdAt">;
@@ -95,7 +103,6 @@ const yearOf = (date?: string) => (date || today()).slice(0, 4);
 /** A Booking/Job pre-filled from the confirmed quotation and its enquiry */
 export function jobDraft(s: State, enq: Enquiry, q: Quotation): JobInput {
   const cust = s.customers.find((c) => c.id === enq.customerId);
-  const airline = s.airlines.find((a) => a.id === q.airlineId);
   return {
     enquiryId: enq.id,
     quotationId: q.id,
@@ -124,8 +131,11 @@ export function jobDraft(s: State, enq: Enquiry, q: Quotation): JobInput {
     tsp: "",
     loading: "",
     month: enq.booking?.flightDate ?? "",
-    iataCode: airline?.code ?? "",
+    // Items 10 & 11: the branch the job is done for, and that branch's agent IATA code from Settings
+    onBehalfOf: enq.branch,
+    iataCode: s.settings.branches.find((b) => b.name === enq.branch)?.iataCode || s.settings.company.iataCode || "",
     airlineId: q.airlineId,
+    dimensions: dimRows(enq),
     years: yearOf(),
     duty: "",
     tspAdditional: "",
@@ -139,7 +149,6 @@ export function jobDraft(s: State, enq: Enquiry, q: Quotation): JobInput {
 
 /** A Booking/Job from a reservation whose booking is confirmed, without copying the reservation itself */
 export function jobFromReservation(s: State, r: Reservation): JobInput {
-  const airline = s.airlines.find((a) => a.id === r.airlineId);
   return {
     reservationId: r.id,
     status: "AWB In Progress",
@@ -166,8 +175,10 @@ export function jobFromReservation(s: State, r: Reservation): JobInput {
     tsp: "",
     loading: "",
     month: r.shipmentDate,
-    iataCode: airline?.code ?? "",
+    onBehalfOf: r.branch,
+    iataCode: s.settings.branches.find((b) => b.name === r.branch)?.iataCode || s.settings.company.iataCode || "",
     airlineId: r.airlineId,
+    dimensions: dimRows(r),
     years: yearOf(r.shipmentDate),
     duty: "",
     tspAdditional: "",
@@ -217,8 +228,17 @@ export function nextCreditNoteNo(s: State, data: { customerId: string; branch: s
   }
 }
 
+/** The quotation's "Cargo Dimension": packages, gross weight and the dimension rows */
+export const cargoText = (e: Pick<Enquiry, "packages" | "grossWeight" | "length" | "width" | "height" | "dimensions">) => {
+  const dims = fmtDims(e);
+  return `${e.packages} packages / ${e.grossWeight} kgs${dims ? ` (${dims})` : ""}`;
+};
+
+/** The cargo details an enquiry shares with its quotation, job and AWB (kept in step when any of them changes) */
+export type CargoPatch = Partial<Pick<Enquiry, "commodity" | "packages" | "grossWeight" | "chargeableWeight" | "dimensions" | "clearancePlace">>;
+
 /** Everything an AWB needs before it can be executed (number-only HAWBs are saved incomplete) */
-export const awbMissing = (a: Pick<Awb, "type" | "hawbNo" | "mawbNo" | "shipper" | "consignee" | "legs">) =>
+export const awbMissing = (a: Pick<Awb, "type" | "hawbNo" | "mawbNo" | "shipper" | "consignee" | "legs"> & Partial<Pick<Awb, "rate">>) =>
   [
     !awbNumber(a).trim() && "AWB number",
     // "157-" (only the airline prefix) is not a MAWB yet
@@ -226,7 +246,21 @@ export const awbMissing = (a: Pick<Awb, "type" | "hawbNo" | "mawbNo" | "shipper"
     !a.shipper.trim() && "shipper",
     !a.consignee.trim() && "consignee",
     !a.legs[0]?.flightNo?.trim() && "first flight",
+    // Item 12f: the rate / charge is mandatory (records saved before it existed are left alone)
+    a.rate !== undefined && !(a.rate > 0) && "rate / charge",
   ].filter(Boolean) as string[];
+
+/**
+ * The cargo figures an AWB set gives the booking: the Master AWB's, or the House AWBs added up when there is
+ * no Master. Nothing when it can't be told (a House AWB still without its pieces).
+ */
+export function awbCargo(awbs: Pick<Awb, "type" | "pieces" | "grossWeight" | "chargeableWeight" | "commodity">[]): CargoPatch | undefined {
+  const master = awbs.find((a) => a.type === "Master" && a.pieces > 0);
+  const counted = master ? [master] : awbs.filter((a) => a.type === "House");
+  if (!counted.length || counted.some((a) => !(a.pieces > 0))) return undefined;
+  const sum = (k: "pieces" | "grossWeight" | "chargeableWeight") => round2(counted.reduce((t, a) => t + (a[k] || 0), 0));
+  return { packages: sum("pieces"), grossWeight: sum("grossWeight"), chargeableWeight: sum("chargeableWeight"), commodity: counted[0].commodity || undefined };
+}
 
 export function nextReservationRef(s: State, data: Pick<ReservationInput, "customerId" | "branch" | "shipmentDate" | "pol" | "pod">, offset = 1) {
   return buildRef(s.settings.reservationRef, {
@@ -269,9 +303,8 @@ export function proformaDraft(s: State, job: Job): Omit<Bill, "id" | "no" | "cre
   const awb = awbs[0];
   const houses = awbs.filter((a) => a.type === "House");
   const houseNos = houses.filter((a) => a.hawbNo);
-  // Several HAWBs under one MAWB: the bill covers all of them (a Master AWB alongside them repeats their totals)
-  const counted = houses.length ? houses : awbs;
-  const sum = (k: "grossWeight" | "chargeableWeight" | "pieces") => (counted.length ? round2(counted.reduce((t, a) => t + (Number(a[k]) || 0), 0)) : undefined);
+  // The Master AWB's totals, or the House AWBs added up when there is no Master (same rule as the booking)
+  const cargo = awbCargo(awbs);
   const q = s.quotations.find((x) => x.id === job.quotationId);
   const airline = s.airlines.find((a) => a.id === job.airlineId);
   const inv = s.invoices.find((i) => i.jobId === job.id && i.status !== "Cancelled");
@@ -317,9 +350,9 @@ export function proformaDraft(s: State, job: Job): Omit<Bill, "id" | "no" | "cre
     sbDate: "",
     invoiceNo: inv?.no ?? job.invoiceNo,
     invoiceDate: inv?.date ?? "",
-    grossWeight: sum("grossWeight") ?? job.weight,
-    chWeight: sum("chargeableWeight") ?? job.weight,
-    packages: sum("pieces") ?? job.boxes,
+    grossWeight: cargo?.grossWeight ?? job.weight,
+    chWeight: cargo?.chargeableWeight ?? job.weight,
+    packages: cargo?.packages ?? job.boxes,
     lines,
     taxMode: taxModeFor(s, job.customerId),
     gstPercent: s.settings.gstPercent,
@@ -537,6 +570,87 @@ function useStoreState() {
       return next;
     };
 
+    // ---- Versions (item 7: every change to an enquiry, quotation or job is kept and can be compared) ----
+
+    /** Left out of a version: files (too big to copy) and fields that change without anyone editing */
+    const VERSION_SKIP = new Set(["documents", "merged", "tracking", "statusAt", "rateRequests", "reminders", "createdAt", "sentAt"]);
+    const snapshot = (rec: object): Record<string, unknown> => Object.fromEntries(Object.entries(rec).filter(([k, v]) => !VERSION_SKIP.has(k) && v !== undefined));
+    const recordOf = (s: State, entity: VersionEntry["entity"], id: string) =>
+      entity === "Enquiry" ? s.enquiries.find((x) => x.id === id) : entity === "Quotation" ? s.quotations.find((x) => x.id === id) : s.jobs.find((x) => x.id === id);
+
+    /** Adds a version when the record differs between `before` and `after`; its first change also keeps the original as version 1 */
+    const withVersion = (before: State, after: State, entity: VersionEntry["entity"], id: string, note: string): State => {
+      const prev = recordOf(before, entity, id);
+      const next = recordOf(after, entity, id);
+      if (!prev || !next) return after;
+      const a = snapshot(prev);
+      const b = snapshot(next);
+      if (JSON.stringify(a) === JSON.stringify(b)) return after;
+      let no = after.versions.filter((v) => v.entity === entity && v.entityId === id).reduce((m, v) => Math.max(m, v.no), 0);
+      const add: VersionEntry[] = [];
+      if (!no) add.push({ id: uid(), entity, entityId: id, no: ++no, at: prev.createdAt, by: "", note: "Original", data: a });
+      add.push({ id: uid(), entity, entityId: id, no: ++no, at: now(), by: actor.current, note, data: b });
+      return { ...after, versions: [...add.reverse(), ...after.versions].slice(0, 1000) };
+    };
+
+    /**
+     * Item 7: the enquiry, its quotation and its job share the cargo details, so a change made on any of
+     * them (or on the AWB) is copied to the others, each getting a version that says where it came from.
+     * The quotation's cargo text and per-kg quantities always follow the enquiry.
+     */
+    const withCargo = (s: State, refs: { enquiryId?: string; jobId?: string }, cargo: CargoPatch, from: "Enquiry" | "Quotation" | "Job" | "AWB", label: string, before: State = s): State => {
+      const start = s;
+      const job0 = refs.jobId ? s.jobs.find((j) => j.id === refs.jobId) : undefined;
+      const enq0 = s.enquiries.find((e) => e.id === (refs.enquiryId ?? job0?.enquiryId));
+      const job = job0 ?? s.jobs.find((j) => j.id === enq0?.jobId);
+      const note = `Updated from the ${label}`;
+      const differs = (a: unknown, b: unknown) => (typeof a === "string" && typeof b === "string" ? a.trim().toLowerCase() !== b.trim().toLowerCase() : JSON.stringify(a) !== JSON.stringify(b));
+      const pick = <T extends object>(rec: T, patch: Partial<T>) => Object.fromEntries(Object.entries(patch).filter(([k, v]) => v !== undefined && differs((rec as Record<string, unknown>)[k], v))) as Partial<T>;
+
+      if (enq0 && from !== "Enquiry") {
+        const patch = pick(enq0, {
+          commodity: cargo.commodity,
+          packages: cargo.packages,
+          grossWeight: cargo.grossWeight,
+          chargeableWeight: cargo.chargeableWeight,
+          clearancePlace: cargo.clearancePlace,
+          ...(cargo.dimensions && { dimensions: cargo.dimensions, ...firstDim(cargo.dimensions) }),
+        });
+        if (Object.keys(patch).length) s = withVersion(s, patchEnquiry(s, enq0.id, patch), "Enquiry", enq0.id, note);
+      }
+      const enq = s.enquiries.find((e) => e.id === enq0?.id);
+      const q = s.quotations.find((x) => x.id === enq?.quotationId);
+      // The enquiry as it was before this save (for an enquiry save, `s` already holds the new one)
+      const was = before.enquiries.find((e) => e.id === enq0?.id) ?? enq0;
+      const CARGO_KEYS = ["commodity", "packages", "grossWeight", "chargeableWeight", "dimensions", "length", "width", "height"] as const;
+      const cargoChanged = !!enq && !!was && CARGO_KEYS.some((k) => JSON.stringify(was[k]) !== JSON.stringify(enq[k]));
+      if (enq && q) {
+        const oldCw = was!.chargeableWeight;
+        // The cargo text is only rewritten when the cargo changed, so an unchanged save adds no version
+        const patch: Partial<Quotation> = pick(q, {
+          ...(cargoChanged && { cargoDimension: cargoText(enq) }),
+          ...(from !== "Quotation" && cargo.clearancePlace && { clearancePlace: cargo.clearancePlace }),
+        });
+        // Per-kg charges are quoted on the chargeable weight
+        if (enq.chargeableWeight !== oldCw && q.lines.some((l) => l.unit === "Per kg" && l.qty === oldCw)) {
+          patch.lines = q.lines.map((l) => (l.unit === "Per kg" && l.qty === oldCw ? { ...l, qty: enq.chargeableWeight } : l));
+        }
+        if (Object.keys(patch).length) s = withVersion(s, patchQuotation(s, q.id, patch), "Quotation", q.id, from === "Quotation" ? "Saved on the Quotation screen" : note);
+      }
+      if (job && from !== "Job") {
+        const src = enq ?? { chargeableWeight: cargo.chargeableWeight, packages: cargo.packages, commodity: cargo.commodity, dimensions: cargo.dimensions };
+        const patch = pick(job, {
+          weight: src.chargeableWeight,
+          boxes: src.packages,
+          commodity: src.commodity?.toUpperCase(),
+          ...((cargo.dimensions || enq?.dimensions) && { dimensions: cargo.dimensions ?? enq?.dimensions }),
+        });
+        if (Object.keys(patch).length) s = withVersion(s, patchJob(s, job.id, patch), "Job", job.id, note);
+      }
+      if (s !== start && from !== "Enquiry") toast(`Kept in step: ${[s.enquiries !== start.enquiries && "enquiry", s.quotations !== start.quotations && "quotation", s.jobs !== start.jobs && "job"].filter(Boolean).join(", ")} updated`);
+      return s;
+    };
+
     const nextCustomer = (data: CustomerInput, id?: string, prev?: Customer): Customer => ({
       ...data,
       id: id ?? uid(),
@@ -621,8 +735,12 @@ function useStoreState() {
       /** Creates a new enquiry, or updates an existing one when `id` is given. `typedRef` is the number typed when automatic numbering is off. */
       saveEnquiry(data: EnquiryInput, id?: string, typedRef?: string): Enquiry {
         const s = get();
+        if (data.dimensions?.length) data = { ...data, ...firstDim(data.dimensions) };
         if (id) {
-          const next = patchEnquiry(s, id, data);
+          // Editable at every stage (item 2): each save is a version, and the cargo flows on to the quotation and job
+          let next = withVersion(s, patchEnquiry(s, id, data), "Enquiry", id, "Saved on the Enquiry screen");
+          const { commodity, packages, grossWeight, chargeableWeight, dimensions, clearancePlace } = next.enquiries.find((e) => e.id === id)!;
+          next = withCargo(next, { enquiryId: id }, { commodity, packages, grossWeight, chargeableWeight, dimensions, clearancePlace }, "Enquiry", "Enquiry", s);
           commit(next);
           toast("Enquiry updated");
           return next.enquiries.find((e) => e.id === id)!;
@@ -785,7 +903,7 @@ function useStoreState() {
           currency,
           roe: s.currencies.find((c) => c.code === currency)?.roe ?? 1,
           clearancePlace: enq.clearancePlace || s.settings.clearancePlaces[0]?.name || "",
-          cargoDimension: `${enq.packages} packages / ${enq.grossWeight} kgs${enq.length ? ` (${enq.length} x ${enq.width} x ${enq.height} cm)` : ""}`,
+          cargoDimension: cargoText(enq),
           kindlyAttention: customer?.contact ?? "",
           lines: buildQuoteLines(enq.chargeableWeight, rate, s.settings),
           terms: s.settings.quotationTerms,
@@ -856,8 +974,14 @@ function useStoreState() {
         return copy;
       },
 
-      updateQuotation(id: string, patch: Partial<Quotation>) {
-        commit(patchQuotation(get(), id, patch));
+      /** Saves the quotation screen; `cargo` (packages, weights, dimensions) also updates the enquiry and job (item 7) */
+      updateQuotation(id: string, patch: Partial<Quotation>, cargo?: CargoPatch) {
+        const s = get();
+        const q = s.quotations.find((x) => x.id === id);
+        if (!q) return;
+        let next = withVersion(s, patchQuotation(s, id, patch), "Quotation", id, "Saved on the Quotation screen");
+        if (cargo) next = withCargo(next, { enquiryId: q.enquiryId }, { ...cargo, ...(patch.clearancePlace && { clearancePlace: patch.clearancePlace }) }, "Quotation", "Quotation");
+        commit(next);
       },
 
       sendQuotation(id: string, mail: MailDraft) {
@@ -923,6 +1047,8 @@ function useStoreState() {
           if (enq && ["Waiting for Shipment Date", "Booking in Progress", "Booking Confirmed"].includes(enq.status)) s = setStatus(s, data.enquiryId, "AWB In Progress");
         }
         if (data.reservationId) s = patchReservation(s, data.reservationId, { jobId: job.id }, "Job activated", job.ref);
+        // Cargo changed on Convert to Job flows back to the enquiry and quotation (item 7)
+        if (data.enquiryId) s = withCargo(s, { jobId: job.id, enquiryId: data.enquiryId }, { chargeableWeight: job.weight, packages: job.boxes, commodity: job.commodity, dimensions: job.dimensions }, "Job", "Job");
         s = withAlert(s, "awb", `${job.ref} created. Execute the AWB.`, { jobId: job.id, enquiryId: data.enquiryId, branch: job.branch });
         commit(s);
         toast(`Booking/Job ${job.ref} created`);
@@ -960,13 +1086,56 @@ function useStoreState() {
       },
 
       updateJob(id: string, patch: Partial<JobInput>) {
-        let s = get();
-        const job = s.jobs.find((j) => j.id === id)!;
+        const before = get();
+        const job = before.jobs.find((j) => j.id === id)!;
         const { status, ...rest } = patch;
-        s = patchJob(s, id, rest);
+        let s = withVersion(before, patchJob(before, id, rest), "Job", id, "Saved on the Job screen");
+        // Cargo edited on the job flows back to the enquiry and quotation (item 7)
+        const j = s.jobs.find((x) => x.id === id)!;
+        s = withCargo(s, { jobId: id, enquiryId: j.enquiryId }, { chargeableWeight: j.weight, packages: j.boxes, commodity: j.commodity, dimensions: j.dimensions }, "Job", "Job");
         if (status && status !== job.status) s = withJobStatus(s, id, status);
         commit(s);
         toast("Booking/Job saved");
+      },
+
+      /**
+       * Changes the confirmed shipment date or the airline booking after the fact (item 2: earlier stages stay
+       * editable). The job's flight and booking reference follow.
+       */
+      updateBooking(enquiryId: string, data: { shipmentDate?: string; booking?: Omit<Booking, "confirmedAt"> }) {
+        const before = get();
+        const enq = before.enquiries.find((e) => e.id === enquiryId);
+        if (!enq) return;
+        let s = patchEnquiry(before, enquiryId, {
+          ...(data.shipmentDate !== undefined && { shipmentDate: data.shipmentDate }),
+          ...(data.booking && { booking: { ...data.booking, confirmedAt: enq.booking?.confirmedAt ?? now() } }),
+        });
+        s = withVersion(before, s, "Enquiry", enquiryId, "Shipment date / booking changed");
+        if (enq.jobId && data.booking) {
+          const mid = s;
+          s = patchJob(s, enq.jobId, { bookingRef: data.booking.ref, flightNo: data.booking.flightNo, flightDate: data.booking.flightDate });
+          s = withVersion(mid, s, "Job", enq.jobId, "Updated from the booking");
+        }
+        commit(s);
+        toast("Shipment record updated");
+      },
+
+      /** Shipment Tracking (item 16): screenshots with the date and the user filled in */
+      addTracking(jobId: string, items: { image: StoredDoc; note: string }[]) {
+        const s = get();
+        const job = s.jobs.find((j) => j.id === jobId);
+        if (!job || !items.length) return;
+        const entries: TrackingEntry[] = items.map((x) => ({ id: uid(), at: now(), by: actor.current, image: x.image, note: x.note }));
+        commit(patchJob(s, jobId, { tracking: [...entries, ...(job.tracking ?? [])] }));
+        toast(`${entries.length} tracking update${entries.length > 1 ? "s" : ""} added`);
+      },
+
+      deleteTracking(jobId: string, id: string) {
+        const s = get();
+        const job = s.jobs.find((j) => j.id === jobId);
+        if (!job) return;
+        commit(patchJob(s, jobId, { tracking: (job.tracking ?? []).filter((t) => t.id !== id) }));
+        toast("Tracking update removed");
       },
 
       setJobStatus(id: string, status: JobStatus) {
@@ -998,6 +1167,7 @@ function useStoreState() {
           uploadCompletedAt: undefined,
           merged: undefined,
           dispatchedAt: undefined,
+          tracking: undefined,
         };
         commit({ ...s, jobs: [copy, ...s.jobs], counters: { ...s.counters, job: s.counters.job + 1 } });
         toast(`Duplicated as ${copy.ref}`);
@@ -1021,7 +1191,8 @@ function useStoreState() {
           if (d.id) seen.add(d.id);
           const data: AwbInput = omit(d, ["id"]);
           // Automatic generation off (Ref Number Format): Own numbers are typed like Others
-          const needsNo = s.settings.hawbRef.auto && data.hawbSource === "Own" && !data.hawbNo.trim() && (!prev || !prev.hawbNo || prev.hawbSource !== "Own");
+          // Only a House AWB takes a number from the company sequence; a Master AWB has the airline's number
+          const needsNo = s.settings.hawbRef.auto && data.type === "House" && data.hawbSource === "Own" && !data.hawbNo.trim() && (!prev || !prev.hawbNo || prev.hawbSource !== "Own");
           // An Own number already given is kept when the tab comes back without it
           const kept = data.hawbSource === "Own" && prev?.hawbSource === "Own" ? prev.hawbNo : "";
           const hawbNo = needsNo ? nextHawbNo(s, job?.branch, ++given) : data.hawbNo.trim() || kept;
@@ -1037,6 +1208,9 @@ function useStoreState() {
         s = { ...s, awbs: [...saved.filter((a) => !s.awbs.some((x) => x.id === a.id)), ...s.awbs.map((a) => (ids.has(a.id) ? saved.find((x) => x.id === a.id)! : a))], counters: { ...s.counters, hawb: s.counters.hawb + given } };
         const first = saved[0];
         if (first) s = patchJob(s, jobId, { awbNo: first.mawbNo, ...(first.legs[0]?.flightNo && { flightNo: first.legs[0].flightNo, flightDate: first.legs[0].flightDate }) });
+        // Item 7: the AWB's pieces, weights and commodity are copied back to the enquiry, quotation and job
+        const cargo = awbCargo(s.awbs.filter((a) => a.jobId === jobId && a.status !== "Cancelled"));
+        if (cargo && job) s = withCargo(s, { jobId, enquiryId: job.enquiryId }, cargo, "AWB", "AWB");
         commit(s);
         toast(saved.length > 1 ? `${saved.length} AWBs saved` : `${saved[0] ? awbLabel(saved[0]) : "AWB"} saved`);
         return saved;
@@ -1176,6 +1350,12 @@ function useStoreState() {
       },
 
       /** "Notify Customer" from a job or reservation: an email to the customer */
+      /** Item 15: booking / shipment documents emailed from the Booking screen or a job, before or after the AWB */
+      sendDocuments(mail: MailDraft, refs: Refs, files: string[]) {
+        commit(withLog(get(), "Documents", mail, refs, files));
+        toast(`${files.length} document${files.length === 1 ? "" : "s"} sent`);
+      },
+
       notifyCustomer(mail: MailDraft, refs: Refs) {
         let s = withLog(get(), refs.reservationId ? "Booking Confirmation" : "Shipment Update", mail, refs);
         if (refs.reservationId) s = patchReservation(s, refs.reservationId, { notifiedAt: now() }, "Customer notified", mail.subject);

@@ -50,6 +50,7 @@ import {
   linkCls,
 } from "@/components/ui";
 import {
+  DuplicateQuotationModal,
   PreviewModal,
   QuotationActionsModal,
   takeActionHref,
@@ -59,7 +60,7 @@ import { JobsTabs } from "@/components/JobsTabs";
 
 export default function QuotationsPage() {
   const router = useRouter();
-  const { state, actions } = useStore();
+  const { state } = useStore();
   const { enquiry, customer } = useLookups();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<QuotationStatus | "all">("all");
@@ -67,6 +68,7 @@ export default function QuotationsPage() {
   const [range, setRange] = useState<DateRange>("all");
   const [view, setView] = useState<Quotation | null>(null);
   const [actionsFor, setActionsFor] = useState<Quotation | null>(null);
+  const [duplicating, setDuplicating] = useState<Quotation | null>(null);
   const [picking, setPicking] = useState(false);
   const [pick, setPick] = useState("");
 
@@ -230,7 +232,8 @@ export default function QuotationsPage() {
                           },
                           {
                             label: "Duplicate",
-                            onSelect: () => router.push(`/quotations/${actions.duplicateQuotation(x.id).id}`),
+                            // Item 6: asks first, then copies the enquiry and quotation
+                            onSelect: () => setDuplicating(x),
                           },
                           ...(x.status === "Booking Confirmed" && !e?.jobId
                             ? [{ label: "Convert to Job", href: `/shipments/new?quotation=${x.id}` }]
@@ -252,6 +255,7 @@ export default function QuotationsPage() {
       </Card>
 
       {view && <PreviewModal q={view} onClose={() => setView(null)} />}
+      {duplicating && <DuplicateQuotationModal q={duplicating} onClose={() => setDuplicating(null)} />}
       {actionsFor && (
         <QuotationActionsModal
           q={actionsFor}

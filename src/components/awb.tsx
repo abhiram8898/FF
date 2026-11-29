@@ -5,11 +5,12 @@ import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, Eye, Plus, Printer, Send, Trash2, X } from "lucide-react";
 import { type AwbInput, awbMissing, nextHawbNo, useLookups, useStore } from "@/lib/store";
 import { AWB_STATUSES, CHGS_CODES, FREIGHT_TERMS, RATE_CLASSES, type Awb, type AwbLeg, type AwbOtherCharge, type AwbStatus, type HawbSource, type Job, type State } from "@/lib/types";
-import { AWB_TONE, awbLabel, awbNumber, cn, f2, fmtDate, fmtPort, omit, parseRate, round2, today, uid, volumeCbm } from "@/lib/utils";
+import { AWB_TONE, awbLabel, awbNumber, cn, dimRows, f2, fmtDims, round4, fmtDate, fmtPort, omit, round2, today, uid, volumeCbm } from "@/lib/utils";
 import { ComposeEmail } from "./ComposeEmail";
-import { AWB_COPIES, type AwbPrintOptions } from "./awbCopies";
+import { AWB_COPIES, type AwbCopy, type AwbPrintOptions } from "./awbCopies";
 import { AwbPrintDialog, DEFAULT_PRINT, type PrintChoice, RATE_MODES, type RateMode, type Stationery } from "./awbPrint";
-import { Badge, Button, CheckMenu, DISCARD_CHANGES, Field, Input, Modal, SectionTitle, Select, Textarea } from "./ui";
+import { readDraft, useAutosave } from "@/lib/autosave";
+import { Badge, Button, CheckMenu, DISCARD_CHANGES, RestoredDraft, revealMissing, Field, Input, Modal, SectionTitle, Select, Textarea } from "./ui";
 
 export { awbLabel };
 /** Weight charge: rate × chargeable weight, or the flat minimum charge for rate class M */
@@ -58,7 +59,6 @@ export function awbDraft(s: State, job: Job): AwbInput {
   const pol = s.ports.find((p) => p.code === job.pol);
   const branch = s.settings.branches.find((b) => b.name === job.branch);
   const q = s.quotations.find((x) => x.id === job.quotationId);
-  const freight = q?.lines.find((l) => l.group === "Airline" && l.unit === "Per kg");
   const legs: AwbLeg[] = [
     ...(cargo?.connections ?? []).map((c) => ({ id: uid(), to: c.transit, carrier: s.airlines.find((a) => a.id === c.airlineId)?.name ?? "", flightNo: c.flightNo, flightDate: c.date })),
     { id: uid(), to: job.pod, carrier: airline?.name ?? "", flightNo: job.flightNo, flightDate: job.flightDate },
@@ -66,8 +66,8 @@ export function awbDraft(s: State, job: Job): AwbInput {
   const block = (name?: string, address?: string) => [name, address].filter(Boolean).join("\n").toUpperCase();
   return {
     jobId: job.id,
-    type: "House",
-    hawbSource: "Own",
+    // Item 12: Execute AWB always starts with the Master AWB; House AWBs are added from it
+    type: "Master",
     hawbNo: "",
     hawbDate: today(),
     mawbNo: job.awbNo || (airline?.prefix ? `${airline.prefix}-` : ""),
@@ -79,7 +79,8 @@ export function awbDraft(s: State, job: Job): AwbInput {
     consigneeAccount: "",
     notifyParty: "SAME AS CONSIGNEE",
     localAgent: s.settings.company.name,
-    agentIataCode: branch?.iataCode || s.settings.company.iataCode,
+    // The job's IATA code: that of the branch the job is done for ("On behalf of", item 11)
+    agentIataCode: job.iataCode || branch?.iataCode || s.settings.company.iataCode,
     agentAccountNo: "",
     optionalShippingInfo: "",
     sci: "",
@@ -108,7 +109,8 @@ export function awbDraft(s: State, job: Job): AwbInput {
     grossWeight: cargo?.grossWeight ?? job.weight,
     netWeight: 0,
     chargeableWeight: job.weight,
-    rate: freight ? freight.rate + freight.markup : parseRate(job.rate),
+    // Item 12f: mandatory and left blank, so the rate is always entered on purpose
+    rate: 0,
     invoiceDetails: "",
     invoiceNo: job.invoiceNo,
     invoiceDate: "",
@@ -121,7 +123,7 @@ export function awbDraft(s: State, job: Job): AwbInput {
     conversionRate: 0,
     destCurrency: "",
     chargesAtDestination: 0,
-    natureOfGoods: [job.commodity, cargo && `${cargo.packages} ${cargo.packageType}${cargo.length ? ` · DIMS ${cargo.length}x${cargo.width}x${cargo.height} CM` : ""}`].filter(Boolean).join("\n").toUpperCase(),
+    natureOfGoods: [job.commodity, cargo && `${cargo.packages} ${cargo.packageType}${fmtDims(cargo, "x") ? ` · DIMS ${fmtDims(cargo, "x")}` : ""}`].filter(Boolean).join("\n").toUpperCase(),
     handlingInfo:
       cargo?.productType === "Dangerous Cargo"
         ? "DANGEROUS GOODS AS PER ASSOCIATED SHIPPER'S DECLARATION. CARGO AIRCRAFT ONLY."
@@ -131,6 +133,70 @@ export function awbDraft(s: State, job: Job): AwbInput {
 
 type AwbTab = AwbInput & { id?: string; key: string };
 
+/** The AWB's chargeable weight and CBM against the booking's (item 13) */
+interface WeightCheck {
+  awbCw: number;
+  awbCbm: number;
+  bookCw: number;
+  bookCbm: number;
+  cwDiff: boolean;
+  cbmDiff: boolean;
+}
+
+/**
+ * Item 13: saving an AWB whose chargeable weight or CBM differs from the booking asks to confirm, with a
+ * mandatory remark. On OK the booking (enquiry, quotation and job) takes the AWB's figures (item 7).
+ */
+function WeightCheckModal({ check: c, jobRef, onBack, onConfirm }: { check: WeightCheck; jobRef: string; onBack: () => void; onConfirm: (remark: string) => void }) {
+  const [remark, setRemark] = useState("");
+  const row = (label: string, awb: string, booking: string, diff: boolean) => (
+    <tr className={cn("border-t border-slate-100 [&>td]:px-3 [&>td]:py-2", diff && "bg-amber-50 font-semibold text-amber-900")}>
+      <td>{label}</td>
+      <td className="text-right tabular-nums">{booking}</td>
+      <td className="text-right tabular-nums">{awb}</td>
+      <td>{diff ? "Different" : "Same"}</td>
+    </tr>
+  );
+  return (
+    <Modal
+      open
+      onClose={onBack}
+      title={`Check the weight · ${jobRef}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onBack}>
+            Back to the AWB
+          </Button>
+          <Button disabled={!remark.trim()} onClick={() => onConfirm(remark.trim())}>
+            OK, save the AWB
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200" role="alert">
+        The AWB&apos;s {[c.cwDiff && "chargeable weight", c.cbmDiff && "CBM"].filter(Boolean).join(" and ")} differ{c.cwDiff && c.cbmDiff ? "" : "s"} from the booking. Confirm with a remark to save.
+      </p>
+      <table className="mb-3 w-full overflow-hidden rounded-lg text-sm ring-1 ring-slate-200">
+        <thead className="bg-slate-50 text-xs text-slate-500">
+          <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+            <th className="text-left"> </th>
+            <th className="text-right">Booking</th>
+            <th className="text-right">AWB</th>
+            <th className="text-left"> </th>
+          </tr>
+        </thead>
+        <tbody>
+          {row("Chargeable Weight (kg)", f2(c.awbCw), f2(c.bookCw), c.cwDiff)}
+          {row("Volume (CBM)", c.awbCbm.toFixed(4), c.bookCbm ? c.bookCbm.toFixed(4) : "—", c.cbmDiff)}
+        </tbody>
+      </table>
+      <Field label="Remark *" hint="Why the figures differ, e.g. re-weighed at the airline warehouse. The booking is updated to the AWB's figures.">
+        <Textarea rows={3} value={remark} onChange={(e) => setRemark(e.target.value)} required autoFocus />
+      </Field>
+    </Modal>
+  );
+}
+
 /** A new House AWB tab under the same MAWB: header details kept, everything else blank (number-only HAWB) */
 function blankHawb(from: AwbTab): AwbTab {
   return {
@@ -139,7 +205,9 @@ function blankHawb(from: AwbTab): AwbTab {
     id: undefined,
     key: uid(),
     type: "House",
+    hawbSource: "Own",
     hawbNo: "",
+    hawbDate: today(),
     shipperId: undefined,
     shipper: "",
     shipperAccount: "",
@@ -176,18 +244,27 @@ const tabNumber = (a: AwbInput, auto: boolean) => (a.type === "Master" ? a.mawbN
  */
 export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; existing?: Awb; onClose: () => void; onSaved?: (a: Awb) => void }) {
   const { state, actions } = useStore();
-  const [tabs, setTabs] = useState<AwbTab[]>(() => {
+  const [base] = useState<AwbTab[]>(() => {
     const saved = state.awbs.filter((x) => x.jobId === job.id && x.status !== "Cancelled").sort((x, y) => x.createdAt.localeCompare(y.createdAt));
     const list = existing && !saved.some((x) => x.id === existing.id) ? [...saved, existing] : saved;
     return list.length ? list.map((x) => ({ ...omit(x, ["status", "statusAt", "createdAt", "sentAt"]), key: x.id })) : [{ ...awbDraft(state, job), key: uid() }];
   });
+  // Item 20c: unsaved AWB tabs are kept in the browser per job and restored when the form opens again
+  const draftKey = `awb:${job.id}`;
+  const [restored, setRestored] = useState(() => readDraft<AwbTab[]>(draftKey));
+  const [tabs, setTabs] = useState<AwbTab[]>(() => restored?.value ?? base);
   const [active, setActive] = useState(() => Math.max(0, tabs.findIndex((t) => t.id === existing?.id)));
-  const a = tabs[active];
-  const [start] = useState(() => JSON.stringify(tabs));
+  const a = tabs[active] ?? tabs[0];
+  const [start] = useState(() => JSON.stringify(base));
   const dirty = JSON.stringify(tabs) !== start;
+  const autosave = useAutosave(draftKey, tabs, dirty);
   const [preview, setPreview] = useState<AwbTab | null>(null);
   const [picking, setPicking] = useState(false);
   const [addMenu, setAddMenu] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // The selling rate per kg on the quotation, shown next to the (blank, mandatory) AWB rate
+  const quotedLine = state.quotations.find((x) => x.id === job.quotationId)?.lines.find((l) => l.group === "Airline" && l.unit === "Per kg");
+  const quotedRate = quotedLine ? quotedLine.rate + quotedLine.markup : 0;
   const addRef = useRef<HTMLDivElement>(null);
   // Number typed under "Others" for each tab, so switching to Own and back doesn't lose it
   const typedNo = useRef<Record<string, string>>({});
@@ -214,8 +291,9 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
   };
   // Saving needs each tab's number (a number-only HAWB is fine); executing later needs the full details
   const ownAuto = state.settings.hawbRef.auto;
-  const autoNo = (t: AwbInput) => ownAuto && t.hawbSource === "Own";
-  const numbered = (t: AwbInput) => (t.type === "Master" ? !!t.mawbNo.trim() : autoNo(t) || !!t.hawbNo.trim());
+  const autoNo = (t: AwbInput) => ownAuto && t.type === "House" && t.hawbSource === "Own";
+  // The Master AWB needs its number and its rate (item 12f) to be saved; a House AWB needs its number
+  const numbered = (t: AwbInput) => (t.type === "Master" ? !!t.mawbNo.replace(/^\s*\d{3}\s*-?/, "").trim() && t.rate > 0 : autoNo(t) || !!t.hawbNo.trim());
   const gaps = (t: AwbInput) => awbMissing({ ...t, hawbNo: autoNo(t) ? t.hawbNo || "auto" : t.hawbNo });
   // An executed AWB has to stay complete; drafts may be saved with the number only
   const executed = (t: AwbTab) => state.awbs.some((x) => x.id === t.id && x.status === "AWB Executed");
@@ -223,7 +301,10 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
   const valid = tabs.every(numbered) && !brokenExecuted.length;
   const incomplete = tabs.filter((t) => gaps(t).length);
   // Preview numbers for "Own" HAWBs not saved yet, in tab order
-  const pendingOwn = tabs.filter((t) => t.hawbSource === "Own" && !t.hawbNo && !state.awbs.some((x) => x.id === t.id && x.hawbSource === "Own" && x.hawbNo));
+  const pendingOwn = tabs.filter((t) => t.type === "House" && t.hawbSource === "Own" && !t.hawbNo && !state.awbs.some((x) => x.id === t.id && x.hawbSource === "Own" && x.hawbNo));
+  // Item 12c: House AWBs are created once the Master AWB is complete
+  const master = tabs.find((x) => x.type === "Master");
+  const masterReady = !master || (numbered(master) && !gaps(master).length);
   // A saved Own number cleared in the form is kept on save, so it is what the field falls back to
   const ownPreview = (t: AwbTab) => state.awbs.find((x) => x.id === t.id && x.hawbSource === "Own" && x.hawbNo)?.hawbNo ?? nextHawbNo(state, job.branch, pendingOwn.indexOf(t) + 1);
   const t = awbTotals(a);
@@ -247,7 +328,10 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
   );
 
   const addTab = (copy: boolean) => {
-    const next: AwbTab = copy ? { ...a, id: undefined, key: uid(), type: "House", hawbNo: "", legs: a.legs.map((l) => ({ ...l, id: uid() })), otherCharges: a.otherCharges.map((c) => ({ ...c, id: uid() })) } : blankHawb(a);
+    const from = master ?? a;
+    const next: AwbTab = copy
+      ? { ...a, id: undefined, key: uid(), type: "House", hawbSource: a.hawbSource ?? "Own", hawbNo: "", hawbDate: today(), weightRemark: undefined, legs: a.legs.map((l) => ({ ...l, id: uid() })), otherCharges: a.otherCharges.map((c) => ({ ...c, id: uid() })) }
+      : blankHawb(from);
     setTabs((list) => [...list, next]);
     setActive(tabs.length);
     setAddMenu(false);
@@ -259,23 +343,61 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
     setActive((x) => Math.max(0, x >= i ? x - 1 : x));
   };
 
-  const save = () => {
-    const saved = actions.saveAwbs(job.id, tabs.map((x) => omit(x, ["key"])));
-    if (saved) onSaved?.(saved[active]);
+  const save = (list: AwbTab[] = tabs) => {
+    const saved = actions.saveAwbs(job.id, list.map((x) => omit(x, ["key"])));
+    if (saved) {
+      autosave.clear();
+      onSaved?.(saved[active]);
+    }
     return saved;
+  };
+  // Closing without saving (after "Discard your unsaved changes?") drops the kept draft too
+  const discardAndClose = () => {
+    autosave.clear();
+    onClose();
+  };
+  // Item 13: the AWB's chargeable weight / CBM against the booking; a difference needs a remark to save
+  const [weightCheck, setWeightCheck] = useState<WeightCheck | null>(null);
+  const compared = master ? [master] : tabs.every((x) => x.pieces > 0) ? tabs : [];
+  const awbCw = round2(compared.reduce((t, x) => t + (x.chargeableWeight || 0), 0));
+  const awbCbm = round4(compared.reduce((t, x) => t + (x.volume || 0), 0));
+  const enq = state.enquiries.find((e) => e.id === job.enquiryId);
+  const bookCw = job.weight;
+  const bookCbm = volumeCbm({ packages: job.boxes, length: 0, width: 0, height: 0, dimensions: job.dimensions ?? (enq ? dimRows(enq) : undefined) });
+  const trySave = () => {
+    if (!revealMissing(bodyRef.current)) return;
+    const cwDiff = compared.length > 0 && bookCw > 0 && Math.abs(awbCw - bookCw) > 0.005;
+    const cbmDiff = compared.length > 0 && bookCbm > 0 && Math.abs(awbCbm - bookCbm) > 0.0005;
+    if (cwDiff || cbmDiff) return setWeightCheck({ awbCw, awbCbm, bookCw, bookCbm, cwDiff, cbmDiff });
+    if (save()) onClose();
   };
   const asAwb = (x: AwbTab): Awb => {
     const prev = state.awbs.find((y) => y.id === x.id);
     return { ...omit(x, ["key"]), hawbNo: autoNo(x) && !x.hawbNo ? ownPreview(x) : x.hawbNo, id: x.id ?? `preview-${x.key}`, status: prev?.status ?? "Draft", statusAt: prev?.statusAt ?? "", createdAt: prev?.createdAt ?? "" };
   };
 
+  if (weightCheck)
+    return (
+      <WeightCheckModal
+        check={weightCheck}
+        jobRef={job.ref}
+        onBack={() => setWeightCheck(null)}
+        onConfirm={(remark) => {
+          const ids = new Set(compared.map((x) => x.key));
+          const list = tabs.map((x) => (ids.has(x.key) ? { ...x, weightRemark: remark } : x));
+          setWeightCheck(null);
+          setTabs(list);
+          if (save(list)) onClose();
+        }}
+      />
+    );
   if (preview) return <AwbPreviewModal awb={asAwb(preview)} siblings={tabs.map(asAwb)} onClose={() => setPreview(null)} onBack={() => setPreview(null)} unsaved={!preview.id || dirty} />;
   if (picking) return <AwbPicker awbs={tabs.map(asAwb)} onPick={(i) => (setPicking(false), setPreview(tabs[i]))} onClose={() => setPicking(false)} />;
 
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={discardAndClose}
       wide
       title={`${tabs.some((x) => x.id) ? "Edit AWB" : "Execute AWB"} · ${job.ref}`}
       confirmClose={dirty && DISCARD_CHANGES}
@@ -287,25 +409,60 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
                 {brokenExecuted.map(awbLabel).join(", ")} {brokenExecuted.length > 1 ? "are" : "is"} executed: add the {[...new Set(brokenExecuted.flatMap(gaps))].join(", ")} to save.
               </span>
             ) : !valid ? (
-              <span className="text-amber-700">{ownAuto ? "Give every tab its AWB number (or choose HAWB by Own)." : "Give every tab its AWB number (automatic numbering is off in Settings)."}</span>
+              <span className="text-amber-700">
+                {master && !numbered(master) ? "Give the Master AWB its number and the Rate / Charge." : ownAuto ? "Give every House AWB its number (or choose HAWB by Own)." : "Give every House AWB its number (automatic numbering is off in Settings)."}
+              </span>
             ) : incomplete.length ? (
               <span className="text-slate-600">
                 {incomplete.length} of {tabs.length} saved as incomplete. Add the shipper, consignee and first flight before executing.
               </span>
             ) : null}
           </span>
-          <Button variant="secondary" onClick={() => (!dirty || window.confirm(DISCARD_CHANGES)) && onClose()}>
+          {/* Item 12c: House AWBs are added at the bottom, once the Master AWB is complete */}
+          <div
+            ref={addRef}
+            className="relative"
+            onKeyDown={(e) => {
+              // Escape closes the menu only, not the whole form
+              if (e.key === "Escape" && addMenu) {
+                e.stopPropagation();
+                setAddMenu(false);
+                addRef.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
+              }
+            }}
+          >
+            <Button
+              variant="secondary"
+              className="border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+              onClick={() => setAddMenu((o) => !o)}
+              disabled={!masterReady}
+              title={masterReady ? undefined : "Complete the Master AWB first (number, rate, shipper, consignee, first flight)"}
+              aria-haspopup="menu"
+              aria-expanded={addMenu}
+              aria-controls="awb-add-menu"
+            >
+              <Plus size={14} aria-hidden /> Create HAWBL
+            </Button>
+            {addMenu && (
+              <div id="awb-add-menu" role="menu" aria-label="Create House AWB" className="menu-in absolute right-0 bottom-full z-30 mb-1 w-72 overflow-hidden rounded-xl bg-white p-1 shadow-xl ring-1 ring-slate-200">
+                <button type="button" role="menuitem" onClick={() => addTab(false)} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-500">
+                  <span className="block text-sm font-medium text-slate-800">New HAWB (number only)</span>
+                  <span className="block text-xs text-slate-500">Add the number now, fill the details later</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => addTab(true)} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-500">
+                  <span className="block text-sm font-medium text-slate-800">Copy this {a.type === "Master" ? "Master AWB" : "HAWB"}&apos;s details</span>
+                  <span className="block text-xs text-slate-500">Same details, House AWB number left empty</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <Button variant="secondary" onClick={() => (!dirty || window.confirm(DISCARD_CHANGES)) && discardAndClose()}>
             Cancel
           </Button>
           <Button variant="secondary" onClick={() => (tabs.length > 1 ? setPicking(true) : setPreview(a))}>
             <Eye size={14} aria-hidden /> Preview
           </Button>
-          <Button
-            disabled={!valid}
-            onClick={() => {
-              if (save()) onClose();
-            }}
-          >
+          <Button disabled={!valid} onClick={trySave}>
             Save{tabs.length > 1 ? ` all (${tabs.length})` : ""}
           </Button>
         </>
@@ -313,83 +470,95 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
     >
       {carrierList}
       {portList}
-      <div className="space-y-3">
+      {restored && dirty && (
+        <RestoredDraft
+          at={restored.at}
+          onDiscard={() => {
+            autosave.clear();
+            setRestored(null);
+            setTabs(base);
+            setActive(0);
+          }}
+        />
+      )}
+      <div className="space-y-3" ref={bodyRef}>
+        {/* One tab per AWB: the Master AWB first, then its House AWBs (item 12) */}
+        <div role="group" aria-label="AWBs on this job" className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-50 p-1.5 ring-1 ring-slate-200">
+          {tabs.map((x, i) => {
+            const on = i === active;
+            const missing = gaps(x).length > 0;
+            const houseNo = tabs.slice(0, i + 1).filter((y) => y.type === "House").length;
+            return (
+              <span key={x.key} className="flex items-center">
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setActive(i)}
+                  title={missing ? "Details incomplete" : undefined}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-brand-500",
+                    on
+                      ? x.type === "Master"
+                        ? "bg-navy-900 text-white shadow-sm dark:bg-[#2a62e6]"
+                        : "bg-emerald-700 text-white shadow-sm"
+                      : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-brand-50 hover:text-brand-700",
+                    !x.id && !on && "border border-dashed border-slate-300",
+                  )}
+                >
+                  {missing && <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />}
+                  {x.type === "Master" ? "MAWB" : `HAWB ${houseNo}`}
+                  <span className={cn("font-mono font-normal", on ? "text-white/80" : "text-slate-500")}>{tabNumber(x, ownAuto)}</span>
+                </button>
+                {!x.id && tabs.length > 1 && (
+                  <button type="button" onClick={() => removeTab(i)} className="ml-0.5 rounded p-0.5 text-slate-500 hover:bg-red-50 hover:text-red-600" aria-label={`Remove new ${x.type === "Master" ? "MAWB" : `HAWB ${houseNo}`}`}>
+                    <X size={12} />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+
+        {/* Item 12e: the Master and House sections look different */}
+        <div className={cn("rounded-lg px-3 py-2 text-sm font-semibold", a.type === "Master" ? "bg-brand-50 text-brand-800 ring-1 ring-brand-200" : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200")}>
+          {a.type === "Master" ? "Master AWB (MAWBL)" : "House AWB (HAWBL)"}
+          <span className="ml-2 text-xs font-normal opacity-80">{a.type === "Master" ? "The airline's AWB, in both headings" : `Under MAWB ${a.mawbNo || "—"}`}</span>
+        </div>
+
         <section>
           <SectionTitle>Section I · General details</SectionTitle>
           <div className={grid}>
             <Field label="Job Number">
               <Input value={job.ref} readOnly disabled className="font-mono" />
             </Field>
-            <Field label="AWB type" hint={a.type === "Master" ? "Airline's AWB in both headings" : "MAWB on the left, HAWB on the right"}>
-              <Select value={a.type} onChange={(e) => set("type", e.target.value as Awb["type"])}>
-                <option value="House">House AWB (HAWB)</option>
-                <option value="Master">Master AWB (MAWB)</option>
-              </Select>
-            </Field>
-            <Field label="HAWB by" hint={a.hawbSource !== "Own" ? "Type the number given by the other agent" : ownAuto ? "Number from Settings → Ref Number Format" : "Automatic numbering is off: type your own number"}>
-              <Select
-                value={a.hawbSource ?? "Others"}
-                onChange={(e) => {
-                  const src = e.target.value as HawbSource;
-                  const prev = state.awbs.find((x) => x.id === a.id);
-                  if (a.hawbSource !== "Own") typedNo.current[a.key] = a.hawbNo;
-                  // Back to the saved number, or the one typed earlier; otherwise Own is numbered on save and Others starts empty
-                  setA((x) => ({ ...x, hawbSource: src, hawbNo: prev?.hawbSource === src ? prev.hawbNo : src === "Others" ? (typedNo.current[x.key] ?? "") : "" }));
-                }}
-              >
-                <option value="Own">HAWB by Own</option>
-                <option value="Others">HAWB by Others</option>
-              </Select>
-            </Field>
-            <div
-              ref={addRef}
-              className="relative flex min-w-0 flex-col gap-1"
-              onKeyDown={(e) => {
-                // Escape closes the menu only, not the whole form
-                if (e.key === "Escape" && addMenu) {
-                  e.stopPropagation();
-                  setAddMenu(false);
-                  addRef.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
-                }
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="awb-hawb-no" className="text-xs font-medium text-slate-700">
-                  House AWB No
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setAddMenu((o) => !o)}
-                  aria-haspopup="menu"
-                  aria-expanded={addMenu}
-                  aria-controls="awb-add-menu"
-                  aria-label="Add House AWB"
-                  className="flex items-center gap-0.5 rounded text-xs font-semibold text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-brand-500"
-                >
-                  <Plus size={13} aria-hidden /> Add
-                </button>
-              </div>
-              {/* Always editable: with Own, an empty field takes the next company number on save */}
-              <Input id="awb-hawb-no" value={a.hawbNo} onChange={str("hawbNo", true)} placeholder={autoNo(a) ? ownPreview(a) : "Add manually"} className="font-mono" />
-              <span className="text-xs text-slate-500">{autoNo(a) ? (a.hawbNo ? "You can change this number" : "Leave empty for the next number, or type your own") : "Entered by hand"}</span>
-              {addMenu && (
-                <div id="awb-add-menu" role="menu" aria-label="Add House AWB" className="menu-in absolute top-12 right-0 z-30 w-64 overflow-hidden rounded-xl bg-white p-1 shadow-xl ring-1 ring-slate-200">
-                  <button type="button" role="menuitem" onClick={() => addTab(false)} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-500">
-                    <span className="block text-sm font-medium text-slate-800">New HAWB (number only)</span>
-                    <span className="block text-xs text-slate-500">Add the number now, fill the details later</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => addTab(true)} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-500">
-                    <span className="block text-sm font-medium text-slate-800">Duplicate this HAWB</span>
-                    <span className="block text-xs text-slate-500">Same details, number left empty</span>
-                  </button>
-                </div>
-              )}
-            </div>
-            <Field label="HAWB Date">
-              <Input type="date" value={a.hawbDate} onChange={str("hawbDate")} />
-            </Field>
-            <Field label="Master AWB No" hint={tabs.length > 1 ? "Shared by all HAWBs" : undefined}>
-              <Input value={a.mawbNo} onChange={str("mawbNo")} placeholder="Enter Master AWB No" />
+            {a.type === "House" && (
+              <>
+                <Field label="HAWB by" hint={a.hawbSource !== "Own" ? "Type the number given by the other agent" : ownAuto ? "Number from Settings → Ref Number Format" : "Automatic numbering is off: type your own number"}>
+                  <Select
+                    value={a.hawbSource ?? "Others"}
+                    onChange={(e) => {
+                      const src = e.target.value as HawbSource;
+                      const prev = state.awbs.find((x) => x.id === a.id);
+                      if (a.hawbSource !== "Own") typedNo.current[a.key] = a.hawbNo;
+                      // Back to the saved number, or the one typed earlier; otherwise Own is numbered on save and Others starts empty
+                      setA((x) => ({ ...x, hawbSource: src, hawbNo: prev?.hawbSource === src ? prev.hawbNo : src === "Others" ? (typedNo.current[x.key] ?? "") : "" }));
+                    }}
+                  >
+                    <option value="Own">HAWB by Own</option>
+                    <option value="Others">HAWB by Others</option>
+                  </Select>
+                </Field>
+                <Field label="House AWB No *" hint={autoNo(a) ? (a.hawbNo ? "You can change this number" : "Leave empty for the next number, or type your own") : "Entered by hand"}>
+                  {/* Always editable: with Own, an empty field takes the next company number on save */}
+                  <Input id="awb-hawb-no" value={a.hawbNo} onChange={str("hawbNo", true)} placeholder={autoNo(a) ? ownPreview(a) : "Add manually"} className="font-mono" required={!autoNo(a)} />
+                </Field>
+                <Field label="HAWB Date">
+                  <Input type="date" value={a.hawbDate} onChange={str("hawbDate")} />
+                </Field>
+              </>
+            )}
+            <Field label="Master AWB No *" hint={tabs.length > 1 ? "Shared by the Master and all House AWBs" : undefined}>
+              <Input value={a.mawbNo} onChange={str("mawbNo")} placeholder="Enter Master AWB No" required={a.type === "Master"} aria-invalid={a.type === "Master" && !a.mawbNo.replace(/^\s*\d{3}\s*-?/, "").trim() ? true : undefined} />
             </Field>
             <Field label="Master AWB Date">
               <Input type="date" value={a.mawbDate} onChange={str("mawbDate")} />
@@ -404,37 +573,6 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
             <Field label="Freight Term Details">
               <Input value={a.freightTermDetails} onChange={str("freightTermDetails", true)} />
             </Field>
-            {/* One tab per AWB on this job; the open one is highlighted */}
-            <div role="group" aria-label="AWBs on this job" className="col-span-full flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-50 p-1.5 ring-1 ring-slate-200">
-              {tabs.map((x, i) => {
-                const on = i === active;
-                const missing = gaps(x).length > 0;
-                return (
-                  <span key={x.key} className="flex items-center">
-                    <button
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setActive(i)}
-                      title={missing ? "Details incomplete" : undefined}
-                      className={cn(
-                        "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-brand-500",
-                        on ? "bg-navy-900 text-white shadow-sm dark:bg-[#2a62e6]" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-brand-50 hover:text-brand-700",
-                        !x.id && !on && "border border-dashed border-slate-300",
-                      )}
-                    >
-                      {missing && <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />}
-                      {x.type === "Master" ? "MAWB" : `HAWB ${i + 1}`}
-                      <span className={cn("font-mono font-normal", on ? "text-white/80" : "text-slate-500")}>{tabNumber(x, ownAuto)}</span>
-                    </button>
-                    {!x.id && tabs.length > 1 && (
-                      <button type="button" onClick={() => removeTab(i)} className="ml-0.5 rounded p-0.5 text-slate-500 hover:bg-red-50 hover:text-red-600" aria-label={`Remove new HAWB ${i + 1}`}>
-                        <X size={12} />
-                      </button>
-                    )}
-                  </span>
-                );
-              })}
-            </div>
             <div className="col-span-2 space-y-1.5">
               <Field label="Shipper Name & Address *">
                 <Select value={a.shipperId ?? ""} onChange={(e) => pickParty("shipper", e.target.value)} aria-label="Search shipper in the masters">
@@ -616,8 +754,8 @@ export function AwbFormModal({ job, existing, onClose, onSaved }: { job: Job; ex
             <Field label="Chargeable Weight (kg)">
               <Input type="number" min="0" step="0.01" value={a.chargeableWeight} onChange={num("chargeableWeight")} />
             </Field>
-            <Field label={a.rateClass === "M" ? "Minimum charge" : "Rate / Charge (per kg)"}>
-              <Input type="number" min="0" step="0.01" value={a.rate} onChange={num("rate")} />
+            <Field label={a.rateClass === "M" ? "Minimum charge *" : "Rate / Charge (per kg) *"} hint={quotedRate ? `Quoted: ${f2(quotedRate)} per kg` : undefined}>
+              <Input type="number" min="0.01" step="0.01" value={a.rate} onChange={num("rate")} required={a.type === "Master" || !!a.shipper.trim()} />
             </Field>
             <Field label="Commodity Item No." hint="For rate class C">
               <Input value={a.commodityItemNo} onChange={str("commodityItemNo", true)} />
@@ -793,6 +931,10 @@ export function AwbDocument({ awb, copy, withSign, dataOnly, rateMode = "normal"
   const t = awbTotals(awb);
   const { weight: weightCharge, wtPrepaid, otherPrepaid } = t;
   const house = awb.type === "House";
+  const invoiceLine = awb.invoiceNo ? `INV NO: ${awb.invoiceNo}${awb.invoiceDate ? ` DT: ${fmtDate(awb.invoiceDate).toUpperCase()}` : ""}` : awb.invoiceDetails ? `INV: ${awb.invoiceDetails}` : "";
+  const houses = house ? [] : state.awbs.filter((x) => x.jobId === awb.jobId && x.type === "House" && x.status !== "Cancelled" && x.hawbNo).sort((x, y) => x.createdAt.localeCompare(y.createdAt));
+  // Item 14: IATA copy colours on the full form (pre-printed stationery stays plain)
+  const tint = dataOnly ? undefined : copyTint(copy);
   const sameAsConsignee = !awb.notifyParty.trim() || /^SAME AS CONSIGNEE$/i.test(awb.notifyParty.trim());
   // Prepaid / collect split for a charge band: weight & valuation follow WT/VAL, other charges follow Other
   // Amounts as printed: the figure, "AS AGREED", or nothing (No Rate)
@@ -813,7 +955,7 @@ export function AwbDocument({ awb, copy, withSign, dataOnly, rateMode = "normal"
 
   return (
     <div className={cn("doc-sheet overflow-x-auto", dataOnly && "awb-data-only")}>
-      <div className="mx-auto w-[48rem] bg-white font-sans text-black">
+      <div className="mx-auto w-[48rem] bg-white font-sans text-black" style={tint && { backgroundColor: tint.paper, boxShadow: `0 0 0 3px ${tint.ink}`, padding: "6px" }}>
         {/* Header numbers */}
         <div className="mb-0.5 flex items-end justify-between">
           <div className="flex items-center gap-1.5">
@@ -866,12 +1008,7 @@ export function AwbDocument({ awb, copy, withSign, dataOnly, rateMode = "normal"
               <AwbCell label="Issuing Carrier's Agent Name and City">{[awb.localAgent, awb.place].filter(Boolean).join(", ")}</AwbCell>
             )}
             <AwbCell label="Accounting Information" className="row-span-2" valueClass="whitespace-pre-line">
-              {[
-                awb.freightTermDetails,
-                awb.invoiceNo ? `INV NO: ${awb.invoiceNo}${awb.invoiceDate ? ` DT: ${fd(awb.invoiceDate)}` : ""}` : awb.invoiceDetails && `INV: ${awb.invoiceDetails}`,
-              ]
-                .filter(Boolean)
-                .join("\n")}
+              {awb.freightTermDetails}
             </AwbCell>
             <div className="grid grid-cols-2">
               <AwbCell label="Agent's IATA Code">{awb.agentIataCode}</AwbCell>
@@ -967,15 +1104,31 @@ export function AwbDocument({ awb, copy, withSign, dataOnly, rateMode = "normal"
               amt(awb.rate),
               amt(weightCharge),
             ].map((v, i) => (
-              <div key={i} className="h-44 border-r border-b border-black px-1 py-1 text-right text-[0.625rem] font-semibold tabular-nums">
+              <div key={i} className="min-h-44 border-r border-b border-black px-1 py-1 text-right text-[0.625rem] font-semibold tabular-nums">
                 {v}
               </div>
             ))}
-            <div className="h-44 border-r border-b border-black px-1.5 py-1 text-left text-[0.625rem] font-semibold uppercase">
+            <div className="min-h-44 border-r border-b border-black px-1.5 py-1 text-left text-[0.625rem] font-semibold uppercase">
               <div className="whitespace-pre-line">{awb.natureOfGoods || awb.commodity}</div>
               {awb.volume > 0 && <div className="mt-1">VOL: {awb.volume} CBM</div>}
               {awb.netWeight > 0 && <div>NET WT: {f2(awb.netWeight)} KG</div>}
               {awb.packageType && <div>{awb.pieces} {awb.packageType}</div>}
+              {/* Item 12h: the invoice number and date go in the description */}
+              {invoiceLine && <div className="mt-1">{invoiceLine}</div>}
+              {/* Item 12g: a Master AWB lists the House AWBs consolidated under it */}
+              {houses.length > 0 && (
+                <div className="mt-1.5 border-t border-dotted border-black pt-1">
+                  <div>CONSOLIDATION AS PER ATTACHED MANIFEST · {houses.length} HAWB{houses.length > 1 ? "S" : ""}</div>
+                  {houses.map((h) => (
+                    <div key={h.id} className="font-mono text-[0.5625rem] font-normal">
+                      HAWB {h.hawbNo}
+                      {h.pieces ? ` · ${h.pieces} PCS` : ""}
+                      {h.grossWeight ? ` / ${f2(h.grossWeight)} KG` : ""}
+                      {h.shipper ? ` · ${h.shipper.split("\n")[0]}` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="border-r border-b border-black px-1 text-right text-[0.625rem] font-bold tabular-nums">{awb.pieces || ""}</div>
             <div className="border-r border-b border-black px-1 text-right text-[0.625rem] font-bold tabular-nums">{awb.grossWeight ? f2(awb.grossWeight) : ""}</div>
@@ -1053,10 +1206,26 @@ export function AwbDocument({ awb, copy, withSign, dataOnly, rateMode = "normal"
           </div>
         </div>
         {/* Copy type, e.g. "Original 1 - (For Issuing Carrier)" */}
-        {copy && <div className="mt-1.5 text-center text-[0.8125rem] font-bold">{copy}</div>}
+        {copy && (
+          <div className="mt-1.5 text-center text-[0.8125rem] font-bold">
+            <span className={cn(tint && "rounded px-2 py-0.5 text-white")} style={tint && { backgroundColor: tint.ink }}>
+              {copy}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+/** IATA copy colours: Original 1 green, Original 2 pink, Original 3 blue, Copy 4 yellow; other copies plain */
+function copyTint(copy?: AwbCopy): { paper: string; ink: string } | undefined {
+  if (!copy) return undefined;
+  if (copy.startsWith("Original 1")) return { paper: "#f0fdf4", ink: "#15803d" };
+  if (copy.startsWith("Original 2")) return { paper: "#fdf2f8", ink: "#be185d" };
+  if (copy.startsWith("Original 3")) return { paper: "#eff6ff", ink: "#1d4ed8" };
+  if (copy.startsWith("Copy 4")) return { paper: "#fefce8", ink: "#a16207" };
+  return undefined;
 }
 
 /** Several House AWBs on a job: pick which one to open (HAWB No | Shipper | Consignee) */

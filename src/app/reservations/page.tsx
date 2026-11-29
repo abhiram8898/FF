@@ -107,8 +107,8 @@ export default function PlannerPage() {
   };
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [kpi, setKpi] = useState<string | null>(null);
-  // Day whose full list of reservations is open
-  const [dayList, setDayList] = useState<string | null>(null);
+  // Day (and, from a customer's cell, that customer) whose full list of reservations is open
+  const [dayList, setDayList] = useState<{ date: string; customerId?: string } | null>(null);
   const selected = state.reservations.find((r) => r.id === selectedId);
 
   const days = useMemo(
@@ -460,7 +460,7 @@ export default function PlannerPage() {
                       type="button"
                       key={d}
                       data-day={d}
-                      onClick={() => setDayList(d)}
+                      onClick={() => setDayList({ date: d })}
                       aria-current={picked ? "date" : undefined}
                       aria-label={`${onDay} reservation${onDay === 1 ? "" : "s"} on ${fmtDate(d)}: show all`}
                       className={cn(
@@ -533,9 +533,15 @@ export default function PlannerPage() {
                           >
                             {/* Several bookings by this customer on one day (e.g. on different airlines) */}
                             {items.length > 1 && (
-                              <div className="px-0.5 text-[0.6875rem] font-semibold text-slate-600">
-                                {items.length} bookings
-                              </div>
+                              // Item 19: all of this customer's bookings on the day, in one list
+                              <button
+                                type="button"
+                                onClick={() => setDayList({ date: d, customerId: cid })}
+                                className="w-full rounded bg-brand-50 px-1 py-0.5 text-left text-[0.6875rem] font-semibold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-100"
+                                title={`Show all ${items.length} bookings of ${customer(cid)?.name ?? "this customer"} on ${fmtDate(d)}`}
+                              >
+                                {items.length} bookings · view all
+                              </button>
                             )}
                             {items.map((r) => (
                               <button
@@ -654,8 +660,8 @@ export default function PlannerPage() {
       </div>
       {dayList && (
         <DayShipmentsModal
-          date={dayList}
-          items={visible.filter((r) => r.shipmentDate === dayList).map(reservationAsPlanned)}
+          date={dayList.date}
+          items={visible.filter((r) => r.shipmentDate === dayList.date && (!dayList.customerId || r.customerId === dayList.customerId)).map(reservationAsPlanned)}
           onClose={() => setDayList(null)}
         />
       )}

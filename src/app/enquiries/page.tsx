@@ -17,7 +17,6 @@ import {
   followUps,
   inRange,
   isDue,
-  isEnquiryLocked,
   laps,
   matches,
 } from "@/lib/utils";
@@ -227,7 +226,7 @@ function Enquiries() {
                       label={`Actions for ${e.ref}`}
                       items={[
                         { label: "View", href: `/enquiries/${e.id}` },
-                        ...(isEnquiryLocked(e) ? [] : [{ label: "Edit", href: `/enquiries/${e.id}/edit` }]),
+                        { label: "Edit", href: `/enquiries/${e.id}/edit` },
                         { label: "Change Status", onSelect: () => setStatusFor(e) },
                       ]}
                     />

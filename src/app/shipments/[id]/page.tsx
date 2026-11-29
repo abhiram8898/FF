@@ -11,7 +11,9 @@ import { Badge, Button, Card, Empty, KeyValue, LinkButton, PageHeader, StatusBad
 import { BookingJobForm } from "@/components/BookingJobForm";
 import { JobNextAction, docsLineStatus } from "@/components/jobflow";
 import { awbLabel } from "@/components/awb";
-import { DocList } from "@/components/inputs";
+import { DocumentsPanel, TrackingPanel } from "@/components/shipmentdocs";
+import { VersionsButton } from "@/components/versions";
+import { WorkflowStepper, stageLinks } from "@/components/workflow";
 
 function ShipmentPageInner() {
   const { id } = useParams<{ id: string }>();
@@ -47,7 +49,7 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
   const awb = awbs[0];
   const bills = state.bills.filter((b) => b.jobId === job.id);
   // Everything except identity and the documents workflow is edited in the form
-  const editable = omit(job, ["id", "ref", "createdAt", "statusAt", "uploadCompletedAt", "merged", "dispatchedAt"]);
+  const editable = omit(job, ["id", "ref", "createdAt", "statusAt", "uploadCompletedAt", "merged", "dispatchedAt", "tracking"]);
 
   return (
     <>
@@ -95,6 +97,7 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
                 <CalendarPlus size={14} aria-hidden /> Convert to Reservation
               </LinkButton>
             )}
+            <VersionsButton entity="Job" id={job.id} />
             <Button variant="secondary" size="sm" onClick={() => router.push(`/shipments/${actions.duplicateJob(job.id).id}`)}>
               <Copy size={14} aria-hidden /> Duplicate
             </Button>
@@ -102,13 +105,22 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
         }
       />
 
+      {/* Item 1: the same workflow tracker as the enquiry, with links back to each stage (item 2) */}
+      {enq && (
+        <Card className="mb-3" bodyClassName="px-2 py-3">
+          <WorkflowStepper status={enq.status} links={stageLinks(state, enq)} />
+        </Card>
+      )}
+
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-3">
-          <Card title="Next action" className="border-brand-200 ring-1 ring-brand-100">
-            <JobNextAction job={job} initial={openAwb && !awb ? "awb" : undefined} />
+          <Card title={<span id="next-action">Next action</span>} className="scroll-mt-3 border-brand-200 ring-1 ring-brand-100">
+            <JobNextAction job={job} initial={openAwb ? (awb ? "editAwb" : "awb") : undefined} />
           </Card>
+          {/* Item 16: Shipment Tracking once the booking is complete */}
+          {(["Booking Completed", "Departed", "Cargo In Transit"].includes(job.status) || !!job.tracking?.length) && <TrackingPanel job={job} />}
           {/* Re-key whenever the job changes elsewhere (AWB, documents, stage), so a save never writes back stale values */}
-          <BookingJobForm key={JSON.stringify(editable)} initial={editable} jobRef={job.ref} submitLabel="Save changes" requireChanges onSubmit={(data) => actions.updateJob(job.id, data)} />
+          <BookingJobForm key={JSON.stringify(editable)} initial={editable} jobRef={job.ref} draftKey={`job:${job.id}`} submitLabel="Save changes" requireChanges onSubmit={(data) => actions.updateJob(job.id, data)} />
         </div>
         <aside className="min-w-0 space-y-3">
           <Card title={awbs.length > 1 ? `Airway Bills (${awbs.length})` : "Airway Bill"}>
@@ -136,7 +148,7 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
               compact
               cols={2}
               items={[
-                ["Status", docsLineStatus(job)],
+                ["Status", docsLineStatus(job, awbs.some((a) => a.status === "AWB Executed"))],
                 ["Uploaded", String(job.documents.length)],
                 ["Merged", job.merged ? fmtDateTime(job.merged.at) : ""],
                 ["Pre-alert sent", job.dispatchedAt ? fmtDateTime(job.dispatchedAt) : ""],
@@ -147,11 +159,10 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
                 Download {job.merged.fileName}
               </a>
             )}
-            {job.documents.length > 0 && (
-              <div className="mt-3">
-                <DocList docs={job.documents} />
-              </div>
-            )}
+            {/* Item 15: upload, view and send before the AWB is executed too */}
+            <div className="mt-3">
+              <DocumentsPanel job={job} bare />
+            </div>
           </Card>
           {bills.length > 0 && (
             <Card title="Billing">

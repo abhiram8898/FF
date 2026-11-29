@@ -24,7 +24,6 @@ import {
   STAGES,
   type StageKey,
   fmtDateTime,
-  isEnquiryLocked,
   laps,
 } from "@/lib/utils";
 import {
@@ -77,7 +76,7 @@ export default function DashboardPage() {
       statusAt: e.statusAt,
       createdAt: e.createdAt,
       jobId: e.jobId,
-      editHref: isEnquiryLocked(e) ? undefined : `/enquiries/${e.id}/edit`,
+      editHref: `/enquiries/${e.id}/edit`,
     })),
     ...state.jobs
       .filter((j) => !j.enquiryId)

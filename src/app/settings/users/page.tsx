@@ -5,7 +5,7 @@ import { Plus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { SCREENS, type Role, type Screen, type ScreenAccess, type User } from "@/lib/types";
 import { fmtDate, isEmail, today, uid, userName } from "@/lib/utils";
-import { Badge, Button, Card, Field, Input, Modal, PageHeader, RowActions, Select, Table, Tabs, Textarea, Toggle } from "@/components/ui";
+import { Badge, Button, Card, Field, Input, Modal, PageHeader, RowActions, Select, Table, Tabs, Textarea, Toggle, LabelText } from "@/components/ui";
 
 const TABS = ["Roles", "Users"] as const;
 
@@ -307,7 +307,7 @@ function UserModal({ existing, onClose, onSave }: { existing?: User; onClose: ()
         </div>
       </div>
       <fieldset className="mt-3">
-        <legend className="mb-1.5 text-xs font-medium text-slate-700">Available roles *</legend>
+        <legend className="mb-1.5 text-xs font-medium text-slate-700"><LabelText text="Available roles *" /></legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {state.settings.roles.map((r) => (
             <label key={r.id} className="flex items-start gap-2 rounded-lg border border-slate-200 p-2.5 text-sm">

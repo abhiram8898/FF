@@ -1,7 +1,7 @@
 # Airsteam FF – Freight Forwarding (POC)
 
 Next.js 15 (App Router) + TypeScript + Tailwind v4 proof of concept implementing **Airsteam FF – FRD – POC, Phase 01 (v0.2)**:
-Reserved Shipments → Enquiry → Rates → Quotation → Shipment date → Booking → Job → AWB → Documents (upload, merge, dispatch to CHA) → Departed → Proforma → Invoice / Credit Note.
+Reserved Shipments → Enquiry → Rates → Quotation → Shipment date → Booking → Job → AWB → Documents (upload, merge, pre-alert to the shipper) → Departed → Shipment Tracking → Proforma → Invoice / Credit Note.
 
 📘 **[User Guide](docs/USER_GUIDE.md)**: every screen, the full flow step by step, statuses, calculations, demo walkthroughs and FRD coverage.
 
@@ -33,8 +33,11 @@ Use **Reset demo data** in the sidebar to start over.
 | `src/app/reservations`, `components/reservation.tsx` | Shipment Planner (customers × calendar, month / week / list), reservation form (sections 1–6, recurring series), reschedule / hold / cancel, carrier booking, Activate Job |
 | `src/app/enquiries`, `quotations`, `shipments` | Jobs: Tab 1 Enquiries, Tab 2 Quotations, Tab 3 Job/Booking (`components/JobsTabs.tsx`) |
 | `src/components/EnquiryForm.tsx`, `workflow.tsx` | Add Enquiry (connections, chargeable weight), Compare Available Rate, Save & Forward / Send Rate Request, Update Rate |
-| `src/components/BookingJobForm.tsx`, `jobflow.tsx` | Job fields A–FF; job Next action (Execute AWB → Manage Documents → Merge → Dispatch To CHA → Departed), document upload / merge (pdf-lib) / dispatch, Notify Customer |
-| `src/app/awbs`, `components/awb.tsx` | Airway Bills: Execute AWB (3 sections), print preview with MAWB / HAWB headings, Send, status change |
+| `src/components/BookingJobForm.tsx`, `jobflow.tsx` | Job fields A–FF (On behalf of branch, cargo dimension rows); job Next action (Execute AWB → Upload Documents → Merge → Send Pre-alert to Shipper → Departed → Tracking), document upload / merge (pdf-lib) / pre-alert, Notify Customer |
+| `src/components/shipmentdocs.tsx` | Booking-stage documents (upload, view, send) and Shipment Tracking screenshots |
+| `src/components/versions.tsx`, `src/lib/autosave.ts` | Version history (view / compare) of enquiries, quotations and jobs; autosave of unsaved forms |
+| `src/lib/planned.ts`, `src/components/DayShipments.tsx` | Planned Shipments calendar logic; the "all shipments on a day" list |
+| `src/app/awbs`, `components/awb.tsx`, `awbPrint.tsx` | Airway Bills: Execute AWB (Master first, Create HAWBL, weight check), print with copy types / IATA copy colours, Send, Execute Final AWB |
 | `src/app/documents` | Documents handling for executed AWBs |
 | `src/app/invoices`, `components/invoice.tsx` | Customer Invoice: stakeholder type / name, HSN, Draft → Awaiting Confirmation → Generated → Completed |
 | `src/app/billing`, `components/billing.tsx` | Debit Note (Proforma / Invoice tabs), Credit Note, Agency Service Charges; printable bills as in the samples |

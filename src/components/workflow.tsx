@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { AlertCircle, Check, CheckCircle2, History, Plane, Plus, Trash2, XCircle } from "lucide-react";
 import { type RateInput, useLookups, useStore } from "@/lib/store";
-import { ENQUIRY_STATUSES, type AirlineRate, type Enquiry, type EnquiryStatus, type MailDraft } from "@/lib/types";
-import { STEPS, addDays, airlinesForRoute, cn, currentStep, estimatedTotal, fmtDate, money, previousShipments, rateForWeight, ratesForRoute, today, uid, volumeCbm, airlineEmailFor } from "@/lib/utils";
+import { ENQUIRY_STATUSES, type AirlineRate, type Enquiry, type EnquiryStatus, type MailDraft, type State } from "@/lib/types";
+import { STEPS, addDays, airlinesForRoute, cn, currentStep, estimatedTotal, fmtDate, fmtDims, isRateValid, lowestPerKg, money, previousShipments, rateForWeight, ratesForRoute, today, uid, volumeCbm, airlineEmailFor } from "@/lib/utils";
 import { ComposeEmail } from "./ComposeEmail";
 import { Badge, Button, Empty, Field, Fog, Input, KeyValue, Modal, Select, StatusBadge, Table } from "./ui";
 
@@ -29,8 +29,38 @@ export function RouteCell({ pol, pod, route }: { pol?: string; pod?: string; rou
   );
 }
 
-export function WorkflowStepper({ status }: { status: EnquiryStatus }) {
-  const active = currentStep(status);
+/**
+ * Where each step of the tracker opens for a saved enquiry (item 2: jump back to an earlier stage to view or
+ * edit it). Steps that haven't happened yet, or have nothing to open, have no link.
+ */
+export function stageLinks(s: State, enq: Enquiry): Partial<Record<number, string>> {
+  const q = s.quotations.find((x) => x.id === enq.quotationId);
+  const job = s.jobs.find((j) => j.id === enq.jobId);
+  return {
+    0: `/enquiries/${enq.id}/edit`,
+    1: `/enquiries/${enq.id}?open=rates`,
+    ...(q && { 2: `/quotations/${q.id}`, 3: `/quotations/${q.id}?open=actions` }),
+    4: `/enquiries/${enq.id}?open=booking#shipment-record`,
+    5: `/enquiries/${enq.id}?open=booking#shipment-record`,
+    ...(job && {
+      6: `/shipments/${job.id}`,
+      7: `/shipments/${job.id}?open=awb`,
+      8: `/documents?job=${job.id}`,
+      9: `/shipments/${job.id}#next-action`,
+      10: `/shipments/${job.id}#next-action`,
+      11: `/shipments/${job.id}`,
+      12: `/enquiries/${enq.id}#tracking`,
+    }),
+  };
+}
+
+/**
+ * The task workflow tracker (items 1 & 2): shown from Add Enquiry through Shipment Tracking. Steps done or in
+ * progress are links to their screen when `links` is given. `active` overrides the step worked out from the
+ * status (Add Enquiry: step 1).
+ */
+export function WorkflowStepper({ status, active: activeAt, links }: { status: EnquiryStatus; active?: number; links?: Partial<Record<number, string>> }) {
+  const active = activeAt ?? currentStep(status);
   if (active < 0) {
     return (
       <div className="flex items-center gap-2 text-sm text-red-600">
@@ -39,31 +69,42 @@ export function WorkflowStepper({ status }: { status: EnquiryStatus }) {
     );
   }
   return (
-    <ol className="flex overflow-x-auto pb-1">
+    <ol className="flex overflow-x-auto pb-1" aria-label="Workflow progress">
       {STEPS.map((label, i) => {
         const done = i < active;
         const current = i === active;
-        return (
-          <li key={label} className="flex min-w-[6.5rem] flex-1 flex-col items-center text-center">
+        const href = (done || current) && links?.[i];
+        const node = (
+          <>
             <div className="flex w-full items-center">
               <div className={cn("h-0.5 flex-1", i === 0 ? "invisible" : done || current ? "bg-brand-500" : "bg-slate-200")} />
               <div
                 className={cn(
-                  "grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold",
+                  "grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold transition-transform",
                   done && "bg-brand-600 text-white",
                   current && "bg-white text-brand-700 ring-2 ring-brand-500",
                   !done && !current && "bg-slate-100 text-slate-600",
+                  href && "group-hover:scale-110 group-hover:ring-4 group-hover:ring-brand-200",
                 )}
               >
                 {done ? <Check size={14} /> : i + 1}
               </div>
               <div className={cn("h-0.5 flex-1", i === STEPS.length - 1 ? "invisible" : done ? "bg-brand-500" : "bg-slate-200")} />
             </div>
-            <span
-              className={cn("mt-1.5 px-1 text-xs leading-tight", current ? "font-semibold text-brand-700" : done ? "text-slate-700" : "text-slate-500")}
-            >
+            <span className={cn("mt-1.5 px-1 text-xs leading-tight", current ? "font-semibold text-brand-700" : done ? "text-slate-700" : "text-slate-500", href && "group-hover:text-brand-700 group-hover:underline")}>
               {label}
             </span>
+          </>
+        );
+        return (
+          <li key={label} className="flex min-w-[6.5rem] flex-1 flex-col items-center text-center" aria-current={current ? "step" : undefined}>
+            {href ? (
+              <Link href={href} prefetch className="group flex w-full flex-col items-center rounded-lg focus-visible:outline-2 focus-visible:outline-brand-500" title={`Open ${label}`}>
+                {node}
+              </Link>
+            ) : (
+              node
+            )}
           </li>
         );
       })}
@@ -400,6 +441,72 @@ export function ManualRateModal({ enq, onClose }: { enq: Enquiry; onClose: () =>
 }
 
 /** FRD XIX/XX: "Compare Available Rates" from the masters and this enquiry's replies */
+type RateColumn = { head: React.ReactNode; cell: (r: AirlineRate) => React.ReactNode };
+
+/**
+ * The Airline Rate Master's table (Airline, Charge Name / Code, Route, Commodity, Min. and N rate, Slabs,
+ * Type, validity), shared by the master screen and Compare Available Rate (item 3), with extra columns
+ * before (`lead`) and after (`trail`).
+ */
+export function RateSheetTable({ rates, isLowest, lead, trail = [], rowClass }: { rates: AirlineRate[]; isLowest?: (r: AirlineRate) => boolean; lead?: RateColumn; trail?: RateColumn[]; rowClass?: (r: AirlineRate) => string | undefined }) {
+  const { airline } = useLookups();
+  return (
+    <Table compact>
+      <thead>
+        <tr>
+          {lead && <th>{lead.head}</th>}
+          <th>Airline</th>
+          <th>Charge Name</th>
+          <th>Charge Code</th>
+          <th>Route</th>
+          <th>Commodity</th>
+          <th className="text-right">Min. Rate</th>
+          <th className="text-right">N Rate</th>
+          <th>Slabs</th>
+          <th>Type</th>
+          <th>Valid From</th>
+          <th>Valid To</th>
+          {trail.map((c, i) => (
+            <th key={i}>{c.head}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rates.map((r) => {
+          const valid = isRateValid(r);
+          return (
+            <tr key={r.id} className={cn("hover:bg-slate-50", !valid && "text-slate-500", rowClass?.(r))}>
+              {lead && <td>{lead.cell(r)}</td>}
+              <td className="font-medium whitespace-nowrap">
+                {airline(r.airlineId)?.name}
+                {isLowest?.(r) && <Badge className="ml-1.5 bg-emerald-50 text-emerald-700 ring-emerald-200">Lowest/kg</Badge>}
+                {r.source !== "Master" && <span className="block text-xs font-normal text-slate-500">{r.source === "Manual" ? "Added manually" : "Airline reply"}</span>}
+              </td>
+              <td className="whitespace-nowrap">{r.name}</td>
+              <td className="font-mono text-xs">{r.code}</td>
+              <td>
+                <RouteCell pol={r.pol} pod={r.pod} route={r.region} />
+              </td>
+              <td className="max-w-36 truncate">{r.commodity}</td>
+              <td className="text-right whitespace-nowrap tabular-nums">{money(r.minCharge, r.currency)}</td>
+              <td className="text-right whitespace-nowrap tabular-nums">{r.ratePerKg.toFixed(2)}</td>
+              <td className="text-xs whitespace-nowrap text-slate-600">{r.slabs.map((x) => `${x.label} ${x.rate}`).join(" · ") || "—"}</td>
+              <td className="whitespace-nowrap">{r.rateType}</td>
+              <td className="whitespace-nowrap">{fmtDate(r.validFrom)}</td>
+              <td className="whitespace-nowrap">
+                {fmtDate(r.validUntil)} {!valid && <Badge className="ml-1 bg-red-50 text-red-600 ring-red-200">Expired</Badge>}
+              </td>
+              {trail.map((c, i) => (
+                <td key={i}>{c.cell(r)}</td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </Table>
+  );
+}
+
 export function GetRatesModal({ enq, onClose, onForward, onManual }: { enq: Enquiry; onClose: () => void; onForward: () => void; onManual: () => void }) {
   const router = useRouter();
   const { state, actions } = useStore();
@@ -412,6 +519,8 @@ export function GetRatesModal({ enq, onClose, onForward, onManual }: { enq: Enqu
   const [compareOnly, setCompareOnly] = useState(false);
   const shown = compareOnly ? rates.filter((r) => selected.includes(r.id)) : rates;
   const best = shown.length ? Math.min(...shown.map((r) => estimatedTotal(r, enq.chargeableWeight))) : 0;
+  // Same "Lowest/kg" flag as the Airline Rate Master
+  const isLowest = lowestPerKg(rates, state.currencies);
   const quotationLocked = state.quotations.some((q) => q.id === enq.quotationId && q.status !== "Draft");
 
   const use = (rate: AirlineRate) => {
@@ -465,7 +574,7 @@ export function GetRatesModal({ enq, onClose, onForward, onManual }: { enq: Enqu
             ["Commodity", enq.commodity || "—"],
             ["Gross / Chargeable", `${enq.grossWeight} / ${enq.chargeableWeight} kg`],
             ["Packages", `${enq.packages} ${enq.unitType}`],
-            ["Dimensions", `${enq.length} × ${enq.width} × ${enq.height} cm`],
+            ["Dimensions", fmtDims(enq, " × ") || "—"],
           ]}
         />
       </div>
@@ -477,63 +586,44 @@ export function GetRatesModal({ enq, onClose, onForward, onManual }: { enq: Enqu
           <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
             Matching rate sheets found for this POL and POD. Compare the rates below and select the most suitable option.
           </div>
-          <Table compact>
-            <thead>
-              <tr>
-                <th>Compare</th>
-                <th>Airline</th>
-                <th className="text-right">Rate / kg</th>
-                <th className="text-right">AWB Fee</th>
-                <th className="text-right">Minimum Charge</th>
-                <th>Transit</th>
-                <th>Valid Until</th>
-                <th className="text-right">Estimated Total*</th>
-                {compareOnly && <th className="text-right">vs Best</th>}
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => {
-                const total = estimatedTotal(r, enq.chargeableWeight);
-                return (
-                  <tr key={r.id} className={cn(total === best && "bg-emerald-50/60")}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(r.id)}
-                        onChange={() => toggle(r.id)}
-                        className="size-4 accent-brand-600"
-                        aria-label={`Compare ${airline(r.airlineId)?.name}`}
-                      />
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <span className="font-medium">{airline(r.airlineId)?.name}</span>
+          <RateSheetTable
+            rates={shown}
+            isLowest={isLowest}
+            rowClass={(r) => cn(estimatedTotal(r, enq.chargeableWeight) === best && "bg-emerald-50/60")}
+            lead={{
+              head: "Compare",
+              cell: (r) => (
+                <input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggle(r.id)} className="size-4 accent-brand-600" aria-label={`Compare ${airline(r.airlineId)?.name} ${r.name}`} />
+              ),
+            }}
+            trail={[
+              {
+                head: <span className="block text-right">Rate for {enq.chargeableWeight} kg</span>,
+                cell: (r) => <span className="block text-right tabular-nums">{rateForWeight(r, enq.chargeableWeight).toFixed(2)}</span>,
+              },
+              {
+                head: <span className="block text-right">Estimated Total*</span>,
+                cell: (r) => {
+                  const total = estimatedTotal(r, enq.chargeableWeight);
+                  return (
+                    <span className="block text-right font-semibold whitespace-nowrap tabular-nums">
+                      {money(total, r.currency)}
                       {total === best && <Badge className="ml-1 bg-emerald-100 text-emerald-700 ring-emerald-200">Best</Badge>}
-                      <div className="text-xs text-slate-500">
-                        {r.currency} · {r.source}
-                      </div>
-                    </td>
-                    <td className="text-right tabular-nums" title={r.slabs.length ? `N ${r.ratePerKg} · ${r.slabs.map((x) => `${x.label} ${x.rate}`).join(" · ")}` : undefined}>
-                      {rateForWeight(r, enq.chargeableWeight).toFixed(2)}
-                    </td>
-                    <td className="text-right tabular-nums">{r.awbFee.toFixed(2)}</td>
-                    <td className="text-right tabular-nums">{r.minCharge.toFixed(2)}</td>
-                    <td className="whitespace-nowrap">
-                      {r.transitDays} day{r.transitDays !== 1 && "s"}
-                    </td>
-                    <td className="whitespace-nowrap">{fmtDate(r.validUntil)}</td>
-                    <td className="text-right font-semibold whitespace-nowrap tabular-nums">{money(total, r.currency)}</td>
-                    {compareOnly && <td className="text-right text-slate-500 tabular-nums">{total === best ? "—" : `+${(total - best).toFixed(2)}`}</td>}
-                    <td className="whitespace-nowrap">
-                      <Button size="sm" onClick={() => use(r)} disabled={quotationLocked}>
-                        Use Rate
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
+                      {compareOnly && total !== best && <span className="block text-xs font-normal text-slate-500">+{(total - best).toFixed(2)}</span>}
+                    </span>
+                  );
+                },
+              },
+              {
+                head: "Action",
+                cell: (r) => (
+                  <Button size="sm" onClick={() => use(r)} disabled={quotationLocked}>
+                    Use Rate
+                  </Button>
+                ),
+              },
+            ]}
+          />
           <p className="mt-2 text-xs text-slate-500">
             *Indicative total = higher of (chargeable weight × slab rate/kg) or minimum rate, plus AWB fee and other airline charges. Agency charges and taxes are added on the quotation.
           </p>
@@ -572,7 +662,7 @@ function rateRequestMail(enq: Enquiry, airlineName: string, customerName: string
       `COMMODITY  : ${enq.commodity}${enq.productType !== "Non-Perishable" ? ` (${enq.productType})` : ""}`,
       `G.WEIGHT   : ${enq.grossWeight} kgs`,
       `PCS        : ${enq.packages} ${enq.unitType}`,
-      `DIMENSION  : ${enq.length}x${enq.width}x${enq.height} cm${enq.packages > 1 ? ` x ${enq.packages}` : ""} (${volumeCbm(enq)} CBM)`,
+      `DIMENSION  : ${fmtDims(enq, "x") || "—"} (${volumeCbm(enq)} CBM)`,
       ...(enq.route === "Connection" && enq.connections.length ? [`ROUTING    : via ${enq.connections.map((c) => c.transit).join(", ")}`] : []),
       `READY DATE : ${enq.requestedDate ? fmtDate(enq.requestedDate) : "To be confirmed"}`,
       "",

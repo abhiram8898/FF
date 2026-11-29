@@ -5,7 +5,7 @@ import { Coins, Globe2, MapPin, Plus } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { PORT_STATUSES, type Currency, type Port } from "@/lib/types";
 import { matches } from "@/lib/utils";
-import { Badge, Button, Card, Field, FilterBar, FilterSelect, Input, type KpiDef, KpiFilters, kpiTest, Modal, NoResults, PageHeader, ResetFilters, RowActions, SearchField, Select, Table, Tabs, Toggle } from "@/components/ui";
+import { Badge, Button, Card, Field, FilterBar, FilterSelect, Input, type KpiDef, KpiFilters, kpiTest, Modal, NoResults, PageHeader, ResetFilters, RowActions, SearchField, Select, Table, Tabs, Toggle, LabelText } from "@/components/ui";
 
 const TABS = ["Ports & Countries", "Currency Management"] as const;
 const ACTIVE = "bg-emerald-50 text-emerald-800 ring-emerald-200";
@@ -276,7 +276,7 @@ function CurrencyModal({ existing, onClose, onSave }: { existing?: Currency; onC
           <Input type="number" min="0" step="0.0001" value={c.roe} disabled={c.code === "INR"} onChange={(e) => setC({ ...c, roe: Number(e.target.value) })} />
         </Field>
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-slate-700">Active *</span>
+          <span className="text-xs font-medium text-slate-700"><LabelText text="Active *" /></span>
           <div className="flex h-9 items-center gap-2 text-sm sm:h-8">
             <Toggle checked={c.active} onChange={(active) => setC({ ...c, active })} label="Active" disabled={c.code === "INR"} /> {c.active ? "Yes" : "No"}
           </div>

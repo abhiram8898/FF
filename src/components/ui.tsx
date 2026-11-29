@@ -145,10 +145,65 @@ export function Field({
 }) {
   return (
     <label className={cn("flex min-w-0 flex-col gap-1", className)}>
-      <span className="text-xs font-medium text-slate-700">{label}</span>
+      <span className="text-xs font-medium text-slate-700">
+        <LabelText text={label} />
+      </span>
       {children}
       {hint && <span className="text-xs text-slate-500">{hint}</span>}
     </label>
+  );
+}
+
+/** A field label; "Name *" shows its star in red (item 20a: every mandatory field is marked in red) */
+export function LabelText({ text }: { text: string }) {
+  const required = /\s\*$/.test(text);
+  if (!required) return <>{text}</>;
+  return (
+    <>
+      {text.replace(/\s\*$/, "")}
+      <span className="ml-0.5 text-red-600" aria-hidden>
+        *
+      </span>
+      <span className="sr-only"> (required)</span>
+    </>
+  );
+}
+
+/**
+ * Item 20b: outlines every missing mandatory field in red (the form is marked as "tried") and moves to the
+ * first one. Fields the form checks itself mark themselves aria-invalid. Returns true when nothing is missing.
+ */
+export function revealMissing(root: HTMLElement | null | undefined): boolean {
+  if (!root) return true;
+  root.setAttribute("data-tried", "");
+  const bad = root.querySelector<HTMLElement>(':is(input, select, textarea):invalid, [aria-invalid="true"]');
+  if (!bad) return true;
+  bad.scrollIntoView({ block: "center", behavior: "smooth" });
+  bad.focus({ preventScroll: true });
+  return false;
+}
+
+/** Item 20c: shown when a form reopens with changes that were never saved (restored from the browser) */
+export function RestoredDraft({ at, onDiscard }: { at: string; onDiscard: () => void }) {
+  return (
+    <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <span>
+        Unsaved changes from {new Date(at).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} were restored. Save to keep them.
+      </span>
+      <Button size="sm" variant="secondary" onClick={onDiscard}>
+        Discard them
+      </Button>
+    </div>
+  );
+}
+
+/** "Autosaved 10:42" next to a form's buttons */
+export function AutosaveNote({ at }: { at: string | null }) {
+  if (!at) return null;
+  return (
+    <span className="text-xs text-slate-500" aria-live="polite">
+      Draft autosaved {new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+    </span>
   );
 }
 

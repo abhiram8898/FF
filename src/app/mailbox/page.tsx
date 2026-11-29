@@ -28,8 +28,7 @@ import {
   SearchField,
   Select,
   StatusBadge,
-  Tabs,
-} from "@/components/ui";
+  Tabs, LabelText } from "@/components/ui";
 import { DocList } from "@/components/inputs";
 import dynamic from "next/dynamic";
 import { MailBody } from "@/components/mailbody";
@@ -140,7 +139,7 @@ function Composer({ draft, onDone }: { draft?: Draft; onDone: (to: Folder) => vo
           </Field>
         </div>
         <div>
-          <span className="mb-1 block text-xs font-medium text-slate-600">Message *</span>
+          <span className="mb-1 block text-xs font-medium text-slate-600"><LabelText text="Message *" /></span>
           <RichTextEditor label="Message" value={m.body} onChange={(body) => set({ body })} placeholder="Write your message…" onAttach={attach}>
             {m.files.length > 0 && (
               <div className="border-t border-slate-100 p-2">

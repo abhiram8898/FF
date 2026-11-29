@@ -1,19 +1,21 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, Mail, Plus, Trash2, UserPlus } from "lucide-react";
 import { type EnquiryInput, useStore } from "@/lib/store";
-import { INCOTERMS, MAX_CONNECTIONS, PRODUCT_TYPES, type ConnectionLeg, type Enquiry, type InboxEmail, type Port } from "@/lib/types";
+import { INCOTERMS, MAX_CONNECTIONS, PRODUCT_TYPES, type ConnectionLeg, type DimRow, type Enquiry, type InboxEmail, type Port } from "@/lib/types";
+import { readDraft, useAutosave } from "@/lib/autosave";
 import {
   airlinesForRoute,
+  balanceDims,
+  dimRows,
   branchCode,
   buildRef,
   customersOnly,
   defaultFy,
   fmtPort,
-  isEnquiryLocked,
   ratesForRoute,
   suggestedChargeable,
   today,
@@ -22,8 +24,9 @@ import {
   volumeCbm,
   volumetricWeight,
 } from "@/lib/utils";
-import { Badge, Button, Card, Empty, Field, Fog, Input, LinkButton, PageHeader, Select, Textarea, buttonCls, useUnsavedChanges } from "./ui";
-import { RouteInsights } from "./workflow";
+import { AutosaveNote, Badge, Button, Card, Field, Fog, Input, PageHeader, RestoredDraft, Select, Textarea, buttonCls, revealMissing, useUnsavedChanges } from "./ui";
+import { DimensionRows } from "./inputs";
+import { RouteInsights, WorkflowStepper, stageLinks } from "./workflow";
 
 /** Best-effort extraction of enquiry fields from a customer's email */
 function parseEmail(email: InboxEmail, ports: Port[], packageTypes: string[]): Partial<EnquiryInput> {
@@ -133,13 +136,17 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
   const emailCustomer = customers.find((c) => c.email.toLowerCase() === email?.fromEmail.toLowerCase());
   const users = userNames(settings);
 
-  const [f, setF] = useState<EnquiryInput>(() => {
+  // Item 20c: unsaved typing is kept in the browser per enquiry (or per new enquiry) and restored on return
+  const draftKey = existing ? `enquiry:${existing.id}` : `enquiry:new${email ? `:${email.id}` : ""}`;
+  const [base] = useState<EnquiryInput>(() => {
     if (existing) {
       // Strip the fields the form doesn't edit
       const rest: Partial<Enquiry> = { ...existing };
       for (const k of ["id", "no", "ref", "createdAt", "status", "statusAt", "rateRequests"] as const) delete rest[k];
-      return rest as EnquiryInput;
+      return { ...rest, dimensions: dimRows(existing) } as EnquiryInput;
     }
+    const parsed = email ? parseEmail(email, state.ports, settings.packageTypes.map((p) => p.description)) : {};
+    const packages = parsed.packages ?? 1;
     return {
       branch: settings.branches[0]?.name ?? "",
       financialYear: defaultFy(settings),
@@ -170,11 +177,17 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
       salesPerson: users[0],
       pricingPerson: users[0],
       remarks: "",
-      ...(email && parseEmail(email, state.ports, settings.packageTypes.map((p) => p.description))),
+      ...parsed,
+      dimensions: [{ id: uid(), length: parsed.length ?? 0, width: parsed.width ?? 0, height: parsed.height ?? 0, packages }],
     };
   });
-  const [start] = useState(() => JSON.stringify(f));
-  useUnsavedChanges(JSON.stringify(f) !== start);
+  const [restored, setRestored] = useState(() => readDraft<EnquiryInput>(draftKey));
+  const [f, setF] = useState<EnquiryInput>(() => restored?.value ?? base);
+  const dirty = JSON.stringify(f) !== JSON.stringify(base);
+  useUnsavedChanges(dirty);
+  const autosave = useAutosave(draftKey, f, dirty);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [tried, setTried] = useState(false);
   // Chargeable weight follows the higher of gross and volumetric weight until the user edits it
   const [cwTouched, setCwTouched] = useState(!!existing && existing.chargeableWeight !== suggestedChargeable(existing, settings));
   const [fog, setFog] = useState("");
@@ -185,12 +198,13 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
 
   const set = <K extends keyof EnquiryInput>(k: K, v: EnquiryInput[K]) => setF((prev) => ({ ...prev, [k]: v }));
   // Weight and dimensions re-suggest the chargeable weight unless it was typed in
-  const setCargo = (k: "grossWeight" | "packages" | "length" | "width" | "height", v: number) =>
-    setF((prev) => {
-      const next = { ...prev, [k]: v };
-      return cwTouched ? next : { ...next, chargeableWeight: suggestedChargeable(next, settings) };
-    });
-  const num = (k: "packages" | "length" | "width" | "height") => (e: React.ChangeEvent<HTMLInputElement>) => setCargo(k, Number(e.target.value));
+  const withCw = (next: EnquiryInput) => (cwTouched ? next : { ...next, chargeableWeight: suggestedChargeable(next, settings) });
+  const setCargo = (k: "grossWeight", v: number) => setF((prev) => withCw({ ...prev, [k]: v }));
+  // The total Number of Packages keeps the dimension rows tallied (items 8 & 9)
+  const setPackages = (n: number) => setF((prev) => withCw({ ...prev, packages: n, dimensions: balanceDims(dimRows(prev), n) }));
+  const setDims = (rows: DimRow[]) => setF((prev) => withCw({ ...prev, dimensions: rows }));
+  const rows = dimRows(f);
+  const overCounted = rows.reduce((t, r) => t + (r.packages || 0), 0) > f.packages;
   const suggested = suggestedChargeable(f, settings);
   const volumetric = volumetricWeight(f, settings.volumetricDivisor);
 
@@ -205,6 +219,7 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
     !f.commodity.trim() && "Commodity",
     !(f.grossWeight > 0) && "Gross Weight",
     !(f.chargeableWeight > 0) && "Chargeable Weight",
+    overCounted && "dimension rows that add up to the Number of Packages",
   ].filter(Boolean) as string[];
   const valid = missing.length === 0;
   const nextRef =
@@ -223,27 +238,19 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
   const previousToPod = state.enquiries.filter((e) => e.pod === f.pod && e.id !== existing?.id).length;
 
   const submit = (mode: SaveMode) => {
-    if (!valid) return;
+    // Item 20b: outline what's missing and move to it
+    setTried(true);
+    if (!revealMissing(formRef.current) || !valid) return;
     // FRD IV: with no rates in the masters, show a message and keep the user on the screen
     if (mode === "rates" && !ratesForRoute(state.rates, f.pol, f.pod, existing?.id).length) {
       setFog(`There is no Rates updated in the masters (${f.pol} → ${f.pod}), please check with the respective airlines. Use Save & Forward to request rates.`);
       return;
     }
     const enq = actions.saveEnquiry({ ...f, connections: f.route === "Connection" ? f.connections : [] }, existing?.id, manualRef ? typedRef : undefined);
+    autosave.clear();
     if (mode === "save") router.push(existing ? `/enquiries/${enq.id}` : "/enquiries");
     else router.push(`/enquiries/${enq.id}?open=${mode}`);
   };
-
-  if (existing && isEnquiryLocked(existing)) {
-    return (
-      <>
-        <PageHeader back={{ href: `/enquiries/${existing.id}`, label: existing.ref }} title={`Edit Enquiry · ${existing.ref}`} />
-        <Empty action={<LinkButton href={`/enquiries/${existing.id}`}>Back to {existing.ref}</LinkButton>}>
-          The quotation for this enquiry has been confirmed by the client ({existing.status}), so the enquiry can no longer be edited.
-        </Empty>
-      </>
-    );
-  }
 
   const portOptions = state.ports.filter((p) => p.status === "Active" || p.code === f.pol || p.code === f.pod).map((p) => (
     <option key={p.code} value={p.code}>
@@ -257,8 +264,24 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
       <PageHeader
         back={existing ? { href: `/enquiries/${existing.id}`, label: existing.ref } : { href: "/enquiries", label: "Enquiries" }}
         title={existing ? `Edit Enquiry · ${existing.ref}` : "Add Enquiry"}
-        subtitle="Previous shipments and available rates are checked as you type."
+        subtitle={existing ? "Changes are saved as a new version and flow on to the quotation and job." : "Previous shipments and available rates are checked as you type."}
       />
+
+      {/* Item 1: the workflow tracker from the very first screen */}
+      <Card className="mb-3" bodyClassName="px-2 py-3">
+        {existing ? <WorkflowStepper status={existing.status} links={stageLinks(state, existing)} /> : <WorkflowStepper status="New Enquiry" active={0} />}
+      </Card>
+
+      {restored && dirty && (
+        <RestoredDraft
+          at={restored.at}
+          onDiscard={() => {
+            autosave.clear();
+            setRestored(null);
+            setF(base);
+          }}
+        />
+      )}
 
       {email && (
         <div className="mb-3 flex flex-wrap items-start gap-3 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm">
@@ -308,6 +331,8 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
       )}
 
       <form
+        ref={formRef}
+        noValidate
         className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]"
         onSubmit={(e) => {
           e.preventDefault();
@@ -342,7 +367,7 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
             <div className="grid grid-cols-1 max-xs:*:col-span-full xs:grid-cols-2 gap-3 sm:grid-cols-4">
               {manualRef ? (
                 <Field label="Enquiry ID *" hint={refTaken ? <span className="text-red-600">Already used</span> : "Automatic numbering is off (Settings)"}>
-                  <Input value={typedRef} onChange={(e) => setTypedRef(e.target.value.toUpperCase())} placeholder={nextRef} />
+                  <Input value={typedRef} onChange={(e) => setTypedRef(e.target.value.toUpperCase())} placeholder={nextRef} required aria-invalid={tried && refTaken} />
                 </Field>
               ) : (
                 <Field label="Enquiry ID" hint="System-generated">
@@ -402,7 +427,7 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
                 className="col-span-2"
                 hint={f.pol && f.pol === f.pod ? <span className="text-red-500">POL and POD must differ</span> : undefined}
               >
-                <Select value={f.pod} onChange={(e) => set("pod", e.target.value)} required>
+                <Select value={f.pod} onChange={(e) => set("pod", e.target.value)} required aria-invalid={tried && !!f.pol && f.pol === f.pod}>
                   <option value="">Select destination</option>
                   {portOptions}
                 </Select>
@@ -448,7 +473,7 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
               <Field label="Gross Weight (kg) *">
                 <Input
                   type="number"
-                  min="0"
+                  min="0.01"
                   step="0.01"
                   value={f.grossWeight || ""}
                   onChange={(e) => setCargo("grossWeight", Number(e.target.value))}
@@ -476,7 +501,7 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
               >
                 <Input
                   type="number"
-                  min="0"
+                  min="0.01"
                   step="0.01"
                   value={f.chargeableWeight || ""}
                   onChange={(e) => {
@@ -495,21 +520,16 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
                   ))}
                 </Select>
               </Field>
-              <Field label="Number of Packages">
-                <Input type="number" min="1" value={f.packages || ""} onChange={num("packages")} />
+              <Field label="Number of Packages" hint="Total for the shipment">
+                <Input type="number" min="1" value={f.packages || ""} onChange={(e) => setPackages(Math.max(0, Number(e.target.value)))} />
               </Field>
-              <Field label="Length (cm)">
-                <Input type="number" min="0" value={f.length || ""} onChange={num("length")} />
-              </Field>
-              <Field label="Width (cm)">
-                <Input type="number" min="0" value={f.width || ""} onChange={num("width")} />
-              </Field>
-              <Field label="Height (cm)">
-                <Input type="number" min="0" value={f.height || ""} onChange={num("height")} />
-              </Field>
-              <Field label="Volume (CBM)" hint="Packages × L × W × H">
+              <Field label="Total Volume (CBM)" hint="All sizes">
                 <Input value={volumeCbm(f).toFixed(4)} readOnly disabled />
               </Field>
+              <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 sm:col-span-4">
+                <div className="mb-2 text-xs font-semibold text-slate-600">Dimensions · one row per package size</div>
+                <DimensionRows rows={rows} total={f.packages} onChange={setDims} />
+              </div>
               <Field label="Requested / Cargo-ready Date">
                 <Input type="date" value={f.requestedDate} onChange={(e) => set("requestedDate", e.target.value)} />
               </Field>
@@ -575,18 +595,19 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
               <Link href={existing ? `/enquiries/${existing.id}` : "/enquiries"} className={buttonCls("secondary", "md")}>
                 Cancel
               </Link>
-              <Button type="submit" variant="secondary" disabled={!valid}>
+              <AutosaveNote at={dirty ? autosave.savedAt : null} />
+              <Button type="submit" variant="secondary">
                 {existing ? "Save Changes" : "Save"}
               </Button>
-              <Button disabled={!valid} onClick={() => submit("forward")} title="Save, then select the airlines to request rates from">
+              <Button onClick={() => submit("forward")} title="Save, then select the airlines to request rates from">
                 Save & Forward
               </Button>
-              <Button variant="secondary" disabled={!valid} onClick={() => submit("rates")} title="Save, then compare the rates available in the masters for this POL & POD">
+              <Button variant="secondary" onClick={() => submit("rates")} title="Save, then compare the rates available in the masters for this POL & POD">
                 Compare Available Rate
               </Button>
               <Button
                 variant="secondary"
-                disabled={!valid || !f.airlineIds.length}
+                disabled={!f.airlineIds.length}
                 onClick={() => submit("request")}
                 title={f.airlineIds.length ? "Save, then email the rate request to the airlines ticked above" : "Tick the airline(s) above first"}
               >

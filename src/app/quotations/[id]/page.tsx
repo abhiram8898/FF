@@ -2,13 +2,17 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
-import { ArrowRight, Copy, Eye, Plane, Plus, ReceiptText, Settings2, Trash2 } from "lucide-react";
-import { useLookups, useStore } from "@/lib/store";
-import type { ChargeGroup, Quotation, QuoteLine } from "@/lib/types";
-import { fmtDate, lineGst, lineNet, lineTotal, money, quoteTotals, uid, volumeCbm } from "@/lib/utils";
-import { Button, Card, Empty, Field, Input, KeyValue, LinkButton, PageHeader, Select, StatusBadge, Textarea, linkCls, useUnsavedChanges } from "@/components/ui";
-import { PreviewModal, QuotationActionsModal, SendQuotationFlow, takeActionHref } from "@/components/quotation";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Copy, Eye, EyeOff, Plane, Plus, ReceiptText, Settings2, Trash2 } from "lucide-react";
+import { type CargoPatch, cargoText, useLookups, useStore } from "@/lib/store";
+import type { ChargeGroup, DimRow, Enquiry, Quotation, QuoteLine } from "@/lib/types";
+import { readDraft, useAutosave } from "@/lib/autosave";
+import { balanceDims, cn, dimRows, fmtDate, lineGst, lineNet, lineTotal, money, quoteTotals, uid, volumeCbm } from "@/lib/utils";
+import { AutosaveNote, Button, Card, Empty, Field, Input, KeyValue, LinkButton, PageHeader, RestoredDraft, Select, StatusBadge, Textarea, linkCls, revealMissing, useUnsavedChanges } from "@/components/ui";
+import { DuplicateQuotationModal, PreviewModal, QuotationActionsModal, SendQuotationFlow, takeActionHref } from "@/components/quotation";
+import { DimensionRows } from "@/components/inputs";
+import { WorkflowStepper, stageLinks } from "@/components/workflow";
+import { VersionsButton } from "@/components/versions";
 
 export default function QuotationPage() {
   const { id } = useParams<{ id: string }>();
@@ -37,6 +41,10 @@ const editable = (x: Quotation) => ({
   terms: x.terms,
 });
 
+/** The enquiry's cargo, edited here and copied back to the enquiry and job on save (item 7) */
+const cargoOf = (e: Enquiry) => ({ commodity: e.commodity, packages: e.packages, grossWeight: e.grossWeight, chargeableWeight: e.chargeableWeight, dimensions: dimRows(e) });
+type Cargo = ReturnType<typeof cargoOf>;
+
 function QuotationEditor({ q }: { q: Quotation }) {
   const router = useRouter();
   const { state, actions } = useStore();
@@ -44,15 +52,27 @@ function QuotationEditor({ q }: { q: Quotation }) {
   const enq = enquiry(q.enquiryId)!;
   const cust = customer(enq.customerId);
 
-  const [draft, setDraft] = useState(editable(q));
-  const [dialog, setDialog] = useState<"preview" | "send" | "actions" | null>(null);
-  // The quotation can be revised (customer negotiation) before or after confirmation, until a job is created
-  const locked = !!enq.jobId || q.status === "Cancelled" || q.status === "Lost";
+  // Item 20c: unsaved edits are kept in the browser and restored on return
+  const draftKey = `quotation:${q.id}`;
+  const [restored, setRestored] = useState(() => readDraft<{ draft: ReturnType<typeof editable>; cargo: Cargo }>(draftKey));
+  const [draft, setDraft] = useState(() => restored?.value.draft ?? editable(q));
+  const [cargo, setCargoState] = useState<Cargo>(() => restored?.value.cargo ?? cargoOf(enq));
+  const [dialog, setDialog] = useState<"preview" | "send" | "actions" | "duplicate" | null>(null);
+  // Links from the workflow tracker ("Client Confirmation") open Quotation Actions straight away
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("open") === "actions") setDialog("actions");
+  }, []);
+  // Editable at every stage (item 2); a cancelled or lost quotation stays as it was
+  const locked = q.status === "Cancelled" || q.status === "Lost";
   // Sending again after the booking has started would move the status back, so only until the shipment date
-  const canSend = !locked && ["Draft", "Quote Confirmation Pending", "Waiting for Shipment Date"].includes(q.status);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(editable(q));
+  const canSend = !locked && !enq.jobId && ["Draft", "Quote Confirmation Pending", "Waiting for Shipment Date"].includes(q.status);
+  const cargoDirty = JSON.stringify(cargo) !== JSON.stringify(cargoOf(enq));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(editable(q)) || cargoDirty;
   useUnsavedChanges(dirty);
-  const current: Quotation = { ...q, ...draft };
+  const autosave = useAutosave(draftKey, { draft, cargo }, dirty);
+  const formRef = useRef<HTMLDivElement>(null);
+  const cargoDimension = cargoText({ ...enq, ...cargo });
+  const current: Quotation = { ...q, ...draft, cargoDimension };
   const totals = quoteTotals(current);
   const blankLines = draft.lines.filter((l) => !l.particulars.trim()).length;
   // Settings → Ref Number Format: with automatic generation off the quote number can be typed while it's a draft
@@ -60,7 +80,19 @@ function QuotationEditor({ q }: { q: Quotation }) {
   const refTaken = state.quotations.some((x) => x.id !== q.id && x.ref.toLowerCase() === draft.ref.trim().toLowerCase());
   const gstOptions = [...new Set([0, 5, 12, 18, 28, state.settings.gstPercent])].sort((a, b) => a - b);
 
-  const save = () => actions.updateQuotation(q.id, draft);
+  const save = () => {
+    actions.updateQuotation(q.id, { ...draft, cargoDimension }, cargoDirty ? (cargo as CargoPatch) : undefined);
+    autosave.clear();
+    setRestored(null);
+  };
+  // Cargo edits; a new chargeable weight also moves the per-kg charge quantities that followed it
+  const setCargo = (patch: Partial<Cargo>) => {
+    if (patch.chargeableWeight !== undefined && patch.chargeableWeight !== cargo.chargeableWeight) {
+      const old = cargo.chargeableWeight;
+      setDraft((d) => ({ ...d, lines: d.lines.map((l) => (l.unit === "Per kg" && l.qty === old ? { ...l, qty: patch.chargeableWeight! } : l)) }));
+    }
+    setCargoState((c) => ({ ...c, ...patch, ...(patch.packages !== undefined && { dimensions: balanceDims(c.dimensions, patch.packages) }) }));
+  };
   const setLine = (id: string, patch: Partial<QuoteLine>) => setDraft((d) => ({ ...d, lines: d.lines.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
   const addLine = (group: ChargeGroup) =>
     setDraft((d) => ({
@@ -79,9 +111,9 @@ function QuotationEditor({ q }: { q: Quotation }) {
     ["Kindly Attention", draft.kindlyAttention],
     ["POL", portLabel(enq.pol)],
     ["POD", portLabel(enq.pod)],
-    ["Cargo Description", enq.commodity],
-    ["Gross Weight", `${enq.grossWeight} kg`],
-    ["CBM", volumeCbm(enq).toFixed(4)],
+    ["Cargo Description", cargo.commodity],
+    ["Gross Weight", `${cargo.grossWeight} kg`],
+    ["CBM", volumeCbm({ ...enq, ...cargo }).toFixed(4)],
     ["Product", enq.productType],
     ["Package Box Type", enq.packageType],
     ["Route", enq.route],
@@ -109,7 +141,8 @@ function QuotationEditor({ q }: { q: Quotation }) {
         }
         actions={
           <>
-            <Button variant="secondary" size="sm" onClick={() => router.push(`/quotations/${actions.duplicateQuotation(q.id).id}`)} title="New quotation for a similar shipment for the same customer">
+            <VersionsButton entity="Quotation" id={q.id} />
+            <Button variant="secondary" size="sm" onClick={() => setDialog("duplicate")} title="New quotation for a similar shipment for the same customer">
               <Copy size={14} aria-hidden /> Duplicate
             </Button>
             <Button variant="secondary" size="sm" onClick={() => setDialog("actions")}>
@@ -136,9 +169,47 @@ function QuotationEditor({ q }: { q: Quotation }) {
         }
       />
 
-      <div className="space-y-3">
+      {/* Item 1: the tracker on the quotation screen too (Quote Confirmation Pending) */}
+      <Card className="mb-3" bodyClassName="px-2 py-3">
+        <WorkflowStepper status={enq.status} links={stageLinks(state, enq)} />
+      </Card>
+
+      {restored && dirty && (
+        <RestoredDraft
+          at={restored.at}
+          onDiscard={() => {
+            autosave.clear();
+            setRestored(null);
+            setDraft(editable(q));
+            setCargoState(cargoOf(enq));
+          }}
+        />
+      )}
+
+      <div className="space-y-3" ref={formRef}>
         <Card title="Enquiry Details" actions={<span className="text-xs text-slate-500">Auto-populated from enquiry</span>}>
           <KeyValue cols={4} items={banner} />
+        </Card>
+
+        {/* Item 7: cargo changed here is copied back to the enquiry and the job when the quotation is saved */}
+        <Card title="Cargo" actions={<span className="text-xs text-slate-500">Saving updates the enquiry{enq.jobId ? " and the job" : ""} too</span>}>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Field label="Commodity *" className="col-span-2">
+              <Input value={cargo.commodity} disabled={locked} required onChange={(e) => setCargo({ commodity: e.target.value })} />
+            </Field>
+            <Field label="Number of Packages *">
+              <Input type="number" min="1" value={cargo.packages} disabled={locked} required onChange={(e) => setCargo({ packages: Math.max(0, Number(e.target.value)) })} />
+            </Field>
+            <Field label="Gross Weight (kg) *">
+              <Input type="number" min="0.01" step="0.01" value={cargo.grossWeight} disabled={locked} required onChange={(e) => setCargo({ grossWeight: Number(e.target.value) })} />
+            </Field>
+            <Field label="Chargeable Weight (kg) *" hint="Per-kg charges follow it">
+              <Input type="number" min="0.01" step="0.01" value={cargo.chargeableWeight} disabled={locked} required onChange={(e) => setCargo({ chargeableWeight: Number(e.target.value) })} />
+            </Field>
+          </div>
+          <div className="mt-3">
+            <DimensionRows rows={cargo.dimensions} total={cargo.packages} disabled={locked} onChange={(dimensions: DimRow[]) => setCargoState((c) => ({ ...c, dimensions }))} />
+          </div>
         </Card>
 
         <Card>
@@ -148,8 +219,8 @@ function QuotationEditor({ q }: { q: Quotation }) {
                 <Input value={draft.ref} onChange={(e) => setDraft({ ...draft, ref: e.target.value.toUpperCase() })} className="font-mono" />
               </Field>
             )}
-            <Field label="Cargo Dimension" className="col-span-2">
-              <Input value={draft.cargoDimension} disabled={locked} onChange={(e) => setDraft({ ...draft, cargoDimension: e.target.value })} />
+            <Field label="Cargo Dimension" className="col-span-2" hint="From the cargo above">
+              <Input value={cargoDimension} readOnly disabled />
             </Field>
             <Field label="Clearance Place">
               <Select value={draft.clearancePlace} disabled={locked} onChange={(e) => setDraft({ ...draft, clearancePlace: e.target.value })}>
@@ -206,6 +277,11 @@ function QuotationEditor({ q }: { q: Quotation }) {
               <table className="w-full min-w-[68rem] text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
                   <tr className="[&>th]:px-2 [&>th]:py-2 [&>th]:text-left [&>th]:font-medium">
+                    {group === "Agency" && (
+                      <th className="w-12" title="Ticked charges are left out of the quotation the customer receives">
+                        Hide
+                      </th>
+                    )}
                     <th className="w-8">#</th>
                     <th className="w-[22%]">Particulars</th>
                     <th>Rate (FC)</th>
@@ -224,10 +300,19 @@ function QuotationEditor({ q }: { q: Quotation }) {
                   {draft.lines
                     .filter((l) => l.group === group)
                     .map((l, i) => (
-                      <tr key={l.id} className="border-t border-slate-100 [&>td]:px-2 [&>td]:py-1.5">
+                      <tr key={l.id} className={cn("border-t border-slate-100 [&>td]:px-2 [&>td]:py-1.5", l.hidden && "bg-slate-50 text-slate-500 [&_input]:line-through")}>
+                        {group === "Agency" && (
+                          <td>
+                            {/* Item 4: hide this charge from the quotation sent to the customer */}
+                            <label className="flex items-center gap-1" title="Hide from the quotation sent to the customer">
+                              <input type="checkbox" className="size-4 accent-brand-600" checked={!!l.hidden} disabled={locked} onChange={(e) => setLine(l.id, { hidden: e.target.checked })} aria-label={`Hide ${l.particulars || `charge ${i + 1}`} from the customer's quotation`} />
+                              {l.hidden && <EyeOff size={13} className="text-slate-400" aria-hidden />}
+                            </label>
+                          </td>
+                        )}
                         <td className="text-slate-500">{i + 1}</td>
                         <td>
-                          <Input value={l.particulars} aria-label="Particulars" placeholder="Charge name" disabled={locked} onChange={(e) => setLine(l.id, { particulars: e.target.value })} />
+                          <Input value={l.particulars} aria-label="Particulars" placeholder="Charge name" disabled={locked} required onChange={(e) => setLine(l.id, { particulars: e.target.value })} />
                         </td>
                         <td>
                           <Input type="number" min="0" step="0.01" aria-label="Rate" className="w-24" value={l.rate} disabled={locked} onChange={(e) => setLine(l.id, { rate: Number(e.target.value) })} />
@@ -277,6 +362,7 @@ function QuotationEditor({ q }: { q: Quotation }) {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
           <div className="text-xs text-emerald-800">
             Airline {money(totals.airline)} · Agency {money(totals.agency)} · GST {money(totals.gst)} · Expected profit {money(totals.profit)}
+            {totals.hidden > 0 && <span className="block text-slate-600">Hidden from the customer: {money(totals.hidden)} (not in the grand total)</span>}
           </div>
           <div className="text-lg font-semibold text-emerald-900">Grand Total {money(totals.grand)}</div>
         </div>
@@ -287,12 +373,13 @@ function QuotationEditor({ q }: { q: Quotation }) {
         </Card>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <AutosaveNote at={dirty ? autosave.savedAt : null} />
           {!locked && blankLines > 0 && (
             <span className="mr-auto text-xs text-amber-700">
               {blankLines} charge line{blankLines > 1 && "s"} without a name. Name or remove {blankLines > 1 ? "them" : "it"} before sending.
             </span>
           )}
-          <LinkButton href={`/enquiries/${enq.id}`} variant="secondary">
+          <LinkButton href={`/enquiries/${enq.id}`} variant="secondary" onClick={() => dirty && autosave.clear()}>
             {dirty ? "Discard changes" : "Back To Enquiry"}
           </LinkButton>
           <Button variant="secondary" onClick={() => setDialog("preview")}>
@@ -304,6 +391,8 @@ function QuotationEditor({ q }: { q: Quotation }) {
                 variant="secondary"
                 disabled={!dirty || !draft.ref.trim() || refTaken}
                 onClick={() => {
+                  // Item 20b: outline missing fields and move to them
+                  if (!revealMissing(formRef.current)) return;
                   save();
                   actions.toast("Quotation saved");
                 }}
@@ -312,8 +401,9 @@ function QuotationEditor({ q }: { q: Quotation }) {
               </Button>
               {canSend && (
                 <Button
-                  disabled={blankLines > 0 || !draft.ref.trim() || refTaken}
+                  disabled={!draft.ref.trim() || refTaken}
                   onClick={() => {
+                    if (!revealMissing(formRef.current)) return;
                     if (dirty) save();
                     setDialog("send");
                   }}
@@ -342,6 +432,7 @@ function QuotationEditor({ q }: { q: Quotation }) {
       )}
       {dialog === "send" && <SendQuotationFlow q={current} onClose={() => setDialog(null)} />}
       {dialog === "actions" && <QuotationActionsModal q={q} onClose={() => setDialog(null)} />}
+      {dialog === "duplicate" && <DuplicateQuotationModal q={q} onClose={() => setDialog(null)} />}
     </>
   );
 }

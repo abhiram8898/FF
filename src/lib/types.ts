@@ -127,6 +127,8 @@ export interface Customer {
   phone: string;
   altEmails: string[];
   altPhones: string[];
+  /** Copied (CC) on every pre-alert sent for this stakeholder's shipments */
+  preAlertEmails?: string[];
   pan: string;
   gstin: string;
   bankAccount: string;
@@ -241,10 +243,12 @@ export interface Enquiry {
   packages: number;
   grossWeight: number;
   chargeableWeight: number;
-  /** Dimensions per package, in cm */
+  /** Dimensions per package, in cm: the first dimension row (kept for older screens and records) */
   length: number;
   width: number;
   height: number;
+  /** Packages of different sizes: one row per size, each with its own package count (adds up to `packages`) */
+  dimensions?: DimRow[];
   requestedDate: string;
   clearancePlace: string;
   transitTime: string;
@@ -263,6 +267,15 @@ export interface Enquiry {
   jobId?: string;
 }
 
+/** One size of package in a shipment: L × W × H in cm, and how many packages have that size */
+export interface DimRow {
+  id: string;
+  length: number;
+  width: number;
+  height: number;
+  packages: number;
+}
+
 export type ChargeGroup = "Airline" | "Agency";
 export type ChargeUnit = "Per kg" | "Per shipment";
 
@@ -278,6 +291,8 @@ export interface QuoteLine {
   gstPercent: number;
   /** e.g. "AT ACTUALS", "IF REQUIRED" */
   remarks?: string;
+  /** Left out of the quotation the customer receives (preview, PDF and email); clearance / agency charges only */
+  hidden?: boolean;
 }
 
 export interface Quotation {
@@ -340,8 +355,13 @@ export interface Job {
   tsp: string;
   loading: string;
   month: string;
+  /** Agent IATA code: the "On behalf of" branch's code from Settings → Company Set up → Branches */
   iataCode: string;
   airlineId: string;
+  /** Branch the job is done for when another branch books it (Convert to Job → On behalf of) */
+  onBehalfOf?: string;
+  /** Cargo dimension rows (mirrors the enquiry's; kept here for jobs without one) */
+  dimensions?: DimRow[];
   years: string;
   duty: string;
   tspAdditional: string;
@@ -355,6 +375,17 @@ export interface Job {
   /** The merged shipment document set */
   merged?: MergedDocs;
   dispatchedAt?: string;
+  /** Shipment Tracking: screenshots of the airline's tracking page, newest first */
+  tracking?: TrackingEntry[];
+}
+
+/** A tracking screenshot on a job (Shipment Tracking step); date and user are filled in automatically */
+export interface TrackingEntry {
+  id: string;
+  at: string;
+  by: string;
+  image: StoredDoc;
+  note: string;
 }
 
 export interface MergedDocs {
@@ -468,6 +499,8 @@ export interface Awb {
   invoiceDetails: string;
   invoiceNo?: string;
   invoiceDate?: string;
+  /** Why the AWB's chargeable weight / CBM differs from the booking (asked for on save) */
+  weightRemark?: string;
   natureOfGoods: string;
   handlingInfo: string;
   sentAt?: string;
@@ -736,6 +769,7 @@ export type EmailKind =
   | "Proforma"
   | "Invoice"
   | "Shipment Update"
+  | "Documents"
   | "Team Alert"
   | "General";
 
@@ -1016,6 +1050,20 @@ export interface Settings {
   };
 }
 
+/** A saved version of an enquiry, quotation or job: every save (and every change cascaded into it) adds one */
+export interface VersionEntry {
+  id: string;
+  entity: "Enquiry" | "Quotation" | "Job";
+  entityId: string;
+  /** 1 is the record as it was before its first tracked change */
+  no: number;
+  at: string;
+  by: string;
+  /** What made the change, e.g. "Saved on the Job screen" */
+  note: string;
+  data: Record<string, unknown>;
+}
+
 export interface State {
   settings: Settings;
   currencies: Currency[];
@@ -1036,5 +1084,7 @@ export interface State {
   notifications: Notification[];
   /** Audit trail of master and reservation changes */
   audit: HistoryEntry[];
+  /** Version history of enquiries, quotations and jobs */
+  versions: VersionEntry[];
   counters: { enquiry: number; quote: number; reservation: number; job: number; invoice: number; proforma: number; hawb: number; creditNote: number };
 }

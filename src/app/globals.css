@@ -188,6 +188,17 @@ body {
 
 /* Printable documents (quotation, invoice, bill, AWB) keep Tailwind's default type scale so they still fit A4 */
 .doc-sheet {
+  /* Item 14: document palette (fixed, so documents look the same in dark mode and in print) */
+  --doc-ink: #0b2a5b;
+  --doc-primary: #1b47c0;
+  --doc-accent: #0f9b8e;
+  --doc-gold: #c0861d;
+  --doc-soft: #eef4ff;
+  --doc-mint: #e8f7f4;
+  --doc-cream: #fdf7ea;
+  --doc-line: #c9d6ee;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
   --text-xs: 0.75rem;
   --text-xs--line-height: calc(1 / 0.75);
   --text-sm: 0.875rem;
@@ -795,4 +806,15 @@ input[type="checkbox"]:focus-visible {
     pointer-events: none;
     color: var(--color-slate-400);
   }
+}
+
+/* Item 20b: after a save attempt, missing mandatory fields are outlined in red and their label turns red */
+[data-tried] :is(input, select, textarea):invalid,
+[data-tried] [aria-invalid="true"] {
+  border-color: var(--color-red-500);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-red-500) 18%, transparent);
+}
+[data-tried] label:has(:is(input, select, textarea):invalid) > span:first-child,
+[data-tried] label:has([aria-invalid="true"]) > span:first-child {
+  color: var(--color-red-600);
 }

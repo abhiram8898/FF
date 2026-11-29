@@ -1,6 +1,6 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element -- logos are user-uploaded data URLs */
+ 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CheckCircle2, Eye, Plus, Send, Stamp, Trash2, XCircle } from "lucide-react";
@@ -8,7 +8,7 @@ import { useLookups, useStore } from "@/lib/store";
 import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from "@/lib/types";
 import { BILL_TONE, amountInWordsIndian, bankLabel, billBank, billLineRate, billLineTax, billLineValue, billTotals, f2, fmtDate, isBillLocked, omit, round2, today, uid } from "@/lib/utils";
 import { ComposeEmail } from "./ComposeEmail";
-import { FooterBanner } from "./letterhead";
+import { DocBand, DocBox, DocGrandTotal, DocInfo, FooterBanner, Letterhead, docTh } from "./letterhead";
 import { Badge, Button, Card, Field, Input, LinkButton, Modal, SectionTitle, Select, Textarea, useUnsavedChanges } from "./ui";
 
 const fmtDmy = (iso: string) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
@@ -25,68 +25,44 @@ export const billInWords = (total: number) => `${amountInWordsIndian(total)} Onl
 /** Overdue: the due date has passed with money still to receive */
 export const isOverdue = (b: Bill) => b.kind === "Invoice" && !!b.dueDate && b.dueDate < today() && billTotals(b).balance > 0 && !["Paid", "Cancelled"].includes(b.status);
 
-/** Printable proforma / tax invoice / credit note, laid out like the company's samples */
+/** Printable proforma / tax invoice / credit note (item 14: colourful layout, same content as the company's samples) */
 export function BillDocument({ bill: b }: { bill: Bill }) {
   const { state } = useStore();
-  const c = state.settings.company;
   const bank = billBank(state.settings, b.bankId);
   const t = billTotals(b);
   const igst = b.taxMode === "IGST";
-  const box = "rounded-lg border border-slate-500 p-2";
-  const kv = (rows: [string, React.ReactNode][]) => (
-    <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5">
-      {rows.map(([k, v]) => [
-        <dt key={`${k}k`} className="font-bold">
-          {k}
-        </dt>,
-        <dd key={`${k}v`}>: {v}</dd>,
-      ])}
-    </dl>
-  );
-  const th = "border border-slate-500 px-1.5 py-1 text-center font-bold";
-  const td = "border-x border-slate-500 px-1.5 py-0.5";
+  const th = `${docTh} text-center`;
+  const td = "border-x border-[var(--doc-line)] px-1.5 py-1";
 
   return (
-    <div className="doc-sheet bg-white font-serif text-[0.6875rem] text-slate-900">
-      <div className="mb-2 grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-3">
-        <div>{c.logo && <img src={c.logo} alt="" className="max-h-16 max-w-full object-contain" />}</div>
-        <div className="text-center">
-          <div className="text-base font-bold uppercase">{c.name}</div>
-          <div>
-            {c.address}, {c.city} – {c.postalCode}
-          </div>
-          <div>
-            Ph: {c.phone} Email: {c.email}
-          </div>
-          <div>
-            STATE: {c.state.toUpperCase()} / GSTIN: {c.gstin} / PAN NO: {c.pan}
-          </div>
-        </div>
-      </div>
-      <div className="mb-2 bg-navy-800 py-1 text-center text-sm font-bold text-white">{BILL_HEADING[b.kind]}</div>
+    <div className="doc-sheet bg-white text-[0.6875rem] text-[var(--doc-ink)]">
+      <Letterhead />
+      <DocBand
+        title={BILL_HEADING[b.kind]}
+        meta={[
+          [b.kind === "Proforma" ? "Proforma No" : b.kind === "Credit Note" ? "Credit Note No" : "Invoice No", b.no],
+          [b.kind === "Proforma" ? "Proforma Date" : "Date", fmtDmy(b.date)],
+          ...(b.kind === "Invoice" && b.dueDate ? ([["Due", fmtDmy(b.dueDate)]] as [string, React.ReactNode][]) : []),
+        ]}
+      />
 
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="space-y-2">
-          <div className={box}>
-            <span className="font-bold">To M/s. </span>
-            <pre className="inline font-serif whitespace-pre-wrap">{b.to}</pre>
-          </div>
-          <div className={box}>
-            {kv([
-              ["Exporter", b.exporter.split("\n")[0]],
-              ["Consignee", b.consignee],
-            ])}
-          </div>
+          <DocBox title="Bill to">
+            <pre className="font-sans font-semibold whitespace-pre-wrap">M/s. {b.to}</pre>
+          </DocBox>
+          <DocBox title="Parties" tone="cream">
+            <DocInfo
+              rows={[
+                ["Exporter", b.exporter.split("\n")[0]],
+                ["Consignee", b.consignee],
+              ]}
+            />
+          </DocBox>
         </div>
-        <div className="space-y-2">
-          <div className={box}>
-            {kv([
-              [b.kind === "Proforma" ? "Proforma No" : b.kind === "Credit Note" ? "Credit Note No" : "Invoice No", <b key="no">{b.no}</b>],
-              [b.kind === "Proforma" ? "Proforma Date" : "Date", fmtDmy(b.date)],
-            ])}
-          </div>
-          <div className={box}>
-            {kv([
+        <DocBox title="Shipment" tone="mint">
+          <DocInfo
+            rows={[
               ["MAWBL No/Date", [b.mawbNo, fmtDmy(b.mawbDate)].filter(Boolean).join(" / ")],
               ["HAWBL No/Date", [b.hawbNo, fmtDmy(b.hawbDate)].filter(Boolean).join(" / ")],
               ["POL", b.pol],
@@ -96,9 +72,9 @@ export function BillDocument({ bill: b }: { bill: Bill }) {
               ["ETD / ETA", [fmtDmy(b.etd), fmtDmy(b.eta)].filter(Boolean).join(" / ")],
               ["Description", b.commodity],
               ...(b.scientificName ? ([["Scientific Name", b.scientificName]] as [string, string][]) : []),
-            ])}
-          </div>
-        </div>
+            ]}
+          />
+        </DocBox>
       </div>
 
       <div className="mt-2 overflow-x-auto">
@@ -113,7 +89,7 @@ export function BillDocument({ bill: b }: { bill: Bill }) {
             </tr>
           </thead>
           <tbody>
-            <tr className="[&>td]:border [&>td]:border-slate-500 [&>td]:px-1.5 [&>td]:py-1">
+            <tr className="bg-[var(--doc-soft)] font-semibold [&>td]:border [&>td]:border-[var(--doc-line)] [&>td]:px-1.5 [&>td]:py-1">
               <td>{b.jobNo}</td>
               <td>{fmtDmy(b.jobDate)}</td>
               <td>{b.sbNo}</td>
@@ -132,47 +108,16 @@ export function BillDocument({ bill: b }: { bill: Bill }) {
         <table className="w-full min-w-[52rem] border-collapse">
           <thead>
             <tr>
-              <th rowSpan={2} className={th}>
-                S.No
-              </th>
-              <th rowSpan={2} className={th}>
-                Particulars
-              </th>
-              <th rowSpan={2} className={th}>
-                SAC
-              </th>
-              <th rowSpan={2} className={th}>
-                Qty
-              </th>
-              <th rowSpan={2} className={th}>
-                Rate
-              </th>
-              <th rowSpan={2} className={th}>
-                Cur
-              </th>
-              <th rowSpan={2} className={th}>
-                Ex. Rate
-              </th>
-              <th rowSpan={2} className={th}>
-                Taxable Value
-              </th>
-              <th rowSpan={2} className={th}>
-                Non Taxable Value
-              </th>
-              {igst ? (
-                <th colSpan={2} className={th}>
-                  IGST
+              {["S.No", "Particulars", "SAC", "Qty", "Rate", "Cur", "Ex. Rate", "Taxable Value", "Non Taxable Value"].map((h) => (
+                <th key={h} rowSpan={2} className={th}>
+                  {h}
                 </th>
-              ) : (
-                <>
-                  <th colSpan={2} className={th}>
-                    SGST
-                  </th>
-                  <th colSpan={2} className={th}>
-                    CGST
-                  </th>
-                </>
-              )}
+              ))}
+              {(igst ? ["IGST"] : ["SGST", "CGST"]).map((h) => (
+                <th key={h} colSpan={2} className={th}>
+                  {h}
+                </th>
+              ))}
               <th rowSpan={2} className={th}>
                 Total
               </th>
@@ -193,9 +138,9 @@ export function BillDocument({ bill: b }: { bill: Bill }) {
               const v = billLineValue(l);
               const tax = billLineTax(l, b.gstPercent);
               return (
-                <tr key={l.id} className="tabular-nums">
+                <tr key={l.id} className={`tabular-nums ${i % 2 ? "bg-slate-50" : ""}`}>
                   <td className={`${td} text-center`}>{i + 1}</td>
-                  <td className={td}>{l.particulars}</td>
+                  <td className={`${td} font-semibold`}>{l.particulars}</td>
                   <td className={`${td} text-center`}>{l.sac}</td>
                   <td className={`${td} text-right`}>{l.qty.toFixed(3)}</td>
                   <td className={`${td} text-right`}>{f2(l.rate)}</td>
@@ -216,14 +161,14 @@ export function BillDocument({ bill: b }: { bill: Bill }) {
                       <td className={`${td} text-right`}>{f2(round2(tax - round2(tax / 2)))}</td>
                     </>
                   )}
-                  <td className={`${td} text-right`}>{f2(round2(v + tax))}</td>
+                  <td className={`${td} text-right font-semibold`}>{f2(round2(v + tax))}</td>
                 </tr>
               );
             })}
-            <tr className="h-8">
-              <td colSpan={igst ? 12 : 14} className="border-x border-b border-slate-500" />
+            <tr className="h-6">
+              <td colSpan={igst ? 12 : 14} className="border-x border-b border-[var(--doc-line)]" />
             </tr>
-            <tr className="font-bold tabular-nums [&>td]:border [&>td]:border-slate-500 [&>td]:px-1.5 [&>td]:py-1">
+            <tr className="bg-[var(--doc-cream)] font-bold tabular-nums [&>td]:border [&>td]:border-[var(--doc-line)] [&>td]:px-1.5 [&>td]:py-1">
               <td colSpan={7} className="text-right">
                 Total
               </td>
@@ -249,40 +194,34 @@ export function BillDocument({ bill: b }: { bill: Bill }) {
         </table>
       </div>
 
-      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_14rem] gap-2">
-        <div className={box}>
-          <b>Amount in Words :</b> {billInWords(t.total)}
-        </div>
-        <div className={`${box} tabular-nums`}>
-          <div className="flex justify-between font-bold">
-            <span>Round Off</span>
-            <span>{f2(t.roundOff)}</span>
-          </div>
-          <div className="mt-1 flex justify-between border-t border-slate-400 pt-1 font-bold">
-            <span>Total Amount</span>
-            <span>{f2(t.total)}</span>
-          </div>
-        </div>
+      <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
+        <DocBox title="Amount in words" className="min-w-0 flex-1">
+          <span className="font-semibold">{billInWords(t.total)}</span>
+          <span className="mt-0.5 block text-slate-600 tabular-nums">Round off {f2(t.roundOff)}</span>
+        </DocBox>
+        <DocGrandTotal label="Total Amount" value={f2(t.total)} />
       </div>
-      {b.notes && (
-        <div className={`${box} mt-2`}>
-          <b>Notes:</b>
-          <pre className="font-serif whitespace-pre-wrap">{b.notes}</pre>
-        </div>
-      )}
-      {bank && (
-        <div className={`${box} mt-2 w-fit min-w-72`}>
-          <b className="underline">Bank Details :</b>
-          {kv([
-            ["BANK NAME", `${bank.bankName} ${bank.bankCity}`.toUpperCase()],
-            ["BRANCH NAME", bank.bankBranch.toUpperCase()],
-            ["A/C No", bank.accountNo],
-            ["IFS Code", bank.ifsc],
-            ...(bank.swift ? ([["SWIFT", bank.swift]] as [string, string][]) : []),
-          ])}
-        </div>
-      )}
-      <p className="mt-2 text-center font-bold">This invoice is system generated and does not require any stamp or signature</p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {bank && (
+          <DocBox title="Bank details" tone="mint">
+            <DocInfo
+              rows={[
+                ["Bank Name", `${bank.bankName} ${bank.bankCity}`.toUpperCase()],
+                ["Branch Name", bank.bankBranch.toUpperCase()],
+                ["A/C No", bank.accountNo],
+                ["IFS Code", bank.ifsc],
+                ...(bank.swift ? ([["SWIFT", bank.swift]] as [string, string][]) : []),
+              ]}
+            />
+          </DocBox>
+        )}
+        {b.notes && (
+          <DocBox title="Notes" tone="cream">
+            <pre className="font-sans whitespace-pre-wrap">{b.notes}</pre>
+          </DocBox>
+        )}
+      </div>
+      <p className="mt-2 text-center font-semibold text-[var(--doc-primary)]">This invoice is system generated and does not require any stamp or signature</p>
       <FooterBanner />
     </div>
   );

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowDown, ArrowUp, BellRing, Download, FileCheck2, Merge, Send } from "lucide-react";
+import { ArrowDown, ArrowUp, BellRing, Download, FileCheck2, Merge, Radar, Send } from "lucide-react";
 import { useLookups, useStore } from "@/lib/store";
 import { JOB_FINAL_STATUSES, type Awb, type CustomerInvoice, type Job, type MailDraft, type MergedDocs, type StoredDoc } from "@/lib/types";
 import { AWB_TONE, MAX_KEPT_FILE, fmtDate, fmtDateTime, fmtSize, readFileAsDataUrl } from "@/lib/utils";
@@ -13,10 +13,11 @@ import { invoiceTotals } from "./invoice";
 import { DocumentsInput } from "./inputs";
 import { Badge, Button, Fog, LinkButton, Modal } from "./ui";
 
-/** Line status shown on the Documents screen */
-export function docsLineStatus(job: Job) {
+/** Line status shown on the Documents screen; documents can be uploaded before the AWB is executed (item 15) */
+export function docsLineStatus(job: Job, awbExecuted = true) {
   if (job.dispatchedAt) return "Booking Completed";
   if (job.merged) return "Pre-alert Pending";
+  if (!awbExecuted) return "Awaiting AWB";
   if (job.uploadCompletedAt) return "Uploading Completed";
   return "Pending Documents";
 }
@@ -370,7 +371,8 @@ export function DispatchChaFlow({ job, onClose }: { job: Job; onClose: () => voi
       note={!emails.length && <Fog>No email for the shipper{job.shipperName ? ` (${job.shipperName})` : ""}. Pick the shipper from the stakeholder master on the job, or type the address below.</Fog>}
       initial={{
         to: emails,
-        cc: state.settings.company.email,
+        // Item 17: each stakeholder's "Email IDs for Pre-alert" are copied in automatically
+        cc: [...new Set([state.settings.company.email, ...[customer(job.customerId), ...shippers].flatMap((c) => c?.preAlertEmails ?? [])].filter(Boolean))].join("; "),
         subject: `Pre-alert – ${job.ref}${awbs[0] ? ` / ${awbs[0].mawbNo ? `MAWB ${awbs[0].mawbNo}` : awbLabel(awbs[0])}` : ""}`,
         body: [
           `Dear ${shipper?.contact || shipper?.name || job.shipperName || "Sir / Madam"},`,
@@ -480,6 +482,12 @@ export function JobNextAction({ job, initial }: { job: Job; initial?: JobDialog 
       <BellRing size={14} aria-hidden /> Notify Customer
     </Button>
   );
+  // Item 16: jumps to the Shipment Tracking screenshots (on the job and enquiry pages)
+  const trackingBtn = (
+    <Button size="sm" variant="danger" onClick={() => document.getElementById("tracking")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+      <Radar size={14} aria-hidden /> Tracking{job.tracking?.length ? ` (${job.tracking.length})` : ""}
+    </Button>
+  );
 
   let body: React.ReactNode;
   switch (job.status) {
@@ -488,7 +496,11 @@ export function JobNextAction({ job, initial }: { job: Job; initial?: JobDialog 
         ? row(
             awbs.length > 1 ? (
               <>
-                <b>{awbs.length} House AWBs</b> under MAWB <b className="font-mono">{awb.mawbNo || "—"}</b> ({counts}). Preview and send each for confirmation; once confirmed, use <b>Execute Final AWB</b>.
+                <b>
+                  {awbs.some((a) => a.type === "Master") ? "Master AWB + " : ""}
+                  {awbs.filter((a) => a.type === "House").length} House AWB{awbs.filter((a) => a.type === "House").length === 1 ? "" : "s"}
+                </b>{" "}
+                under MAWB <b className="font-mono">{awb.mawbNo || "—"}</b> ({counts}). Preview and send each for confirmation; once confirmed, use <b>Execute Final AWB</b>.
               </>
             ) : (
               <>
@@ -589,7 +601,10 @@ export function JobNextAction({ job, initial }: { job: Job; initial?: JobDialog 
             </>,
             notifyBtn,
           )}
-          <div className="mt-3 flex flex-wrap gap-2">{finalButtons}</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {finalButtons}
+            {trackingBtn}
+          </div>
         </>
       );
       break;
@@ -625,7 +640,10 @@ export function JobNextAction({ job, initial }: { job: Job; initial?: JobDialog 
               )}
             </>,
           )}
-          <div className="mt-3 flex flex-wrap gap-2">{finalButtons}</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {finalButtons}
+            {trackingBtn}
+          </div>
         </>
       );
       break;

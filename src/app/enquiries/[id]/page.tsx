@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { BellRing, ExternalLink, Lock, Mail, MessageCircle, PenLine, Pencil, RefreshCw, Scale, Send } from "lucide-react";
+import { BellRing, ExternalLink, Mail, MessageCircle, PenLine, Pencil, RefreshCw, Scale, Send } from "lucide-react";
 import { useLookups, useStore } from "@/lib/store";
 import type { Channel, Enquiry } from "@/lib/types";
-import { JOB_STAGE_STATUSES, estimatedTotal, fmtDate, fmtDateTime, isEnquiryLocked, laps, money, quoteTotals, ratesForRoute, rateForWeight, volumeCbm } from "@/lib/utils";
+import { JOB_STAGE_STATUSES, estimatedTotal, fmtDate, fmtDateTime, fmtDims, laps, money, quoteTotals, ratesForRoute, rateForWeight, volumeCbm } from "@/lib/utils";
 import {
   Badge,
   Button,
@@ -19,16 +19,18 @@ import {
   Modal,
   PageHeader,
   Select,
+  revealMissing,
   StatusBadge,
   Table,
   Textarea,
   linkCls,
 } from "@/components/ui";
-import { ChangeStatusModal, ForwardFlow, GetRatesModal, ManualRateModal, ReminderFlow, RouteInsights, WorkflowStepper } from "@/components/workflow";
-import { DocList, DocumentsInput } from "@/components/inputs";
+import { ChangeStatusModal, ForwardFlow, GetRatesModal, ManualRateModal, ReminderFlow, RouteInsights, WorkflowStepper, stageLinks } from "@/components/workflow";
 import { JobNextAction } from "@/components/jobflow";
+import { DocumentsPanel, TrackingPanel } from "@/components/shipmentdocs";
+import { VersionsButton } from "@/components/versions";
 
-type Dialog = { kind: "rates" | "forward" | "request" | "manual" | "status" | "notify" } | { kind: "reminder"; airlineIds: string[] } | null;
+type Dialog = { kind: "rates" | "forward" | "request" | "manual" | "status" | "notify" | "booking" } | { kind: "reminder"; airlineIds: string[] } | null;
 
 function EnquiryPageInner() {
   const { id } = useParams<{ id: string }>();
@@ -43,7 +45,8 @@ function EnquiryPageInner() {
     );
   }
   const open = params.get("open");
-  return <EnquiryWorkspace key={enq.id} enq={enq} initialDialog={open === "rates" || open === "forward" || open === "request" ? { kind: open } : null} />;
+  // Links from the workflow tracker and other screens open a dialog straight away
+  return <EnquiryWorkspace key={enq.id} enq={enq} initialDialog={open === "rates" || open === "forward" || open === "request" || open === "booking" ? { kind: open } : null} />;
 }
 
 export default function EnquiryPage() {
@@ -62,10 +65,12 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
 
   // "Take Action" from a quotation links here with #next-action
   useEffect(() => {
-    if (window.location.hash === "#next-action") document.getElementById("next-action")?.scrollIntoView({ block: "start" });
+    const target = window.location.hash.slice(1);
+    if (target) document.getElementById(target)?.scrollIntoView({ block: "start" });
   }, []);
   const cust = customer(enq.customerId);
   const qt = quotation(enq.quotationId);
+  const job = state.jobs.find((j) => j.id === enq.jobId);
   const email = state.inbox.find((m) => m.id === enq.sourceEmailId);
   const pendingRequests = enq.rateRequests.filter((r) => !r.repliedAt).map((r) => r.airlineId);
 
@@ -93,15 +98,11 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
         }
         actions={
           <>
-            {isEnquiryLocked(enq) ? (
-              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 text-xs font-medium text-slate-500" title="The client confirmed the quotation, so the enquiry can no longer be edited">
-                <Lock size={13} aria-hidden /> Enquiry locked
-              </span>
-            ) : (
-              <LinkButton href={`/enquiries/${enq.id}/edit`} variant="secondary" size="sm">
-                <Pencil size={14} aria-hidden /> Edit Enquiry
-              </LinkButton>
-            )}
+            {/* Editable at every stage; each save is kept as a version (item 2 & 7) */}
+            <LinkButton href={`/enquiries/${enq.id}/edit`} variant="secondary" size="sm">
+              <Pencil size={14} aria-hidden /> Edit Enquiry
+            </LinkButton>
+            <VersionsButton entity="Enquiry" id={enq.id} />
             <Button variant="secondary" size="sm" onClick={() => setDialog({ kind: "status" })}>
               <RefreshCw size={14} aria-hidden /> Change Status
             </Button>
@@ -113,7 +114,7 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
       />
 
       <Card className="mb-3" bodyClassName="px-2 py-3">
-        <WorkflowStepper status={enq.status} />
+        <WorkflowStepper status={enq.status} links={stageLinks(state, enq)} />
       </Card>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -180,7 +181,7 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
                     ["Commodity", enq.commodity],
                     ["Product Type", enq.productType],
                     ["Packages", `${enq.packages} ${enq.packageType} (${enq.unitType})`],
-                    ["Dimensions", enq.length ? `${enq.length} × ${enq.width} × ${enq.height} cm` : ""],
+                    ["Dimensions", fmtDims(enq, " × ")],
                     ["Gross Weight", `${enq.grossWeight} kg`],
                     ["Chargeable Weight", `${enq.chargeableWeight} kg`],
                     ["Volume", `${volumeCbm(enq).toFixed(4)} CBM`],
@@ -204,14 +205,21 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
             </div>
           </Card>
 
-          {!!enq.documents?.length && enq.status !== "Booking in Progress" && (
-            <Card title="Documents">
-              <DocList docs={enq.documents} />
-            </Card>
-          )}
+          {/* Item 15: documents can be uploaded, viewed and sent from the booking on, before the AWB */}
+          {enq.status !== "Booking in Progress" && (enq.shipmentDate || job || !!enq.documents?.length) && <DocumentsPanel enq={enq} job={job} />}
 
           {(qt || enq.booking || enq.shipmentDate) && (
-            <Card title="Shipment Record">
+            <Card
+              title={<span id="shipment-record">Shipment Record</span>}
+              className="scroll-mt-3"
+              actions={
+                (enq.shipmentDate || enq.booking) && (
+                  <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "booking" })}>
+                    <Pencil size={13} aria-hidden /> Edit date / booking
+                  </Button>
+                )
+              }
+            >
               <KeyValue
                 cols={4}
                 items={[
@@ -221,11 +229,14 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
                   ["Shipment Date", enq.shipmentDate ? fmtDate(enq.shipmentDate) : ""],
                   ["Booking Ref", enq.booking?.ref],
                   ["Flight", enq.booking ? `${enq.booking.flightNo} · ${fmtDate(enq.booking.flightDate)}` : ""],
-                  ["Job", enq.jobId ? <Link href={`/shipments/${enq.jobId}`} className={linkCls}>{state.jobs.find((j) => j.id === enq.jobId)?.ref}</Link> : ""],
+                  ["Job", job ? <Link href={`/shipments/${job.id}`} className={linkCls}>{job.ref}</Link> : ""],
                 ]}
               />
             </Card>
           )}
+
+          {/* Item 16: Shipment Tracking, the step after Complete */}
+          {job && (["Booking Completed", "Departed", "Cargo In Transit"].includes(job.status) || !!job.tracking?.length) && <TrackingPanel job={job} />}
         </div>
 
         <aside className="min-w-0 space-y-3">
@@ -274,6 +285,7 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
       {dialog?.kind === "reminder" && <ReminderFlow enq={enq} airlineIds={dialog.airlineIds} onClose={close} />}
       {dialog?.kind === "status" && <ChangeStatusModal enq={enq} onClose={close} />}
       {dialog?.kind === "notify" && <NotifyModal enq={enq} onClose={close} />}
+      {dialog?.kind === "booking" && (enq.shipmentDate || enq.booking ? <BookingEditModal enq={enq} onClose={close} /> : null)}
     </>
   );
 }
@@ -476,12 +488,7 @@ function NextAction({ enq, openDialog }: { enq: Enquiry; openDialog: (d: Dialog)
             <BookingForm enq={enq} portalUrl={carrier?.portalUrl} carrierName={carrier?.name} carrierCode={carrier?.code} />
             <div className="mt-3 border-t border-slate-100 pt-3">
               <h3 className="mb-2 text-sm font-semibold text-slate-800">Documents</h3>
-              <p className="mb-2 text-xs text-slate-500">Upload booking documents with a title name, e.g. Shipping Bill, Booking Confirmation, Packing List.</p>
-              <DocumentsInput
-                titled
-                value={enq.documents ?? []}
-                onChange={(docs) => actions.setEnquiryDocs(enq.id, docs)}
-              />
+              <DocumentsPanel enq={enq} bare />
             </div>
           </>
         );
@@ -592,6 +599,59 @@ function BookingForm({ enq, portalUrl, carrierName, carrierCode }: { enq: Enquir
       </div>
       <p className="mt-2 text-xs text-slate-500">The client is notified on WhatsApp. Next action: Convert to Job.</p>
     </form>
+  );
+}
+
+/** Item 2: the confirmed shipment date and the airline booking stay editable; the job's flight follows */
+function BookingEditModal({ enq, onClose }: { enq: Enquiry; onClose: () => void }) {
+  const { actions } = useStore();
+  const [date, setDate] = useState(enq.shipmentDate ?? "");
+  const [b, setB] = useState({ ref: enq.booking?.ref ?? "", flightNo: enq.booking?.flightNo ?? "", flightDate: enq.booking?.flightDate ?? "" });
+  const changed = date !== (enq.shipmentDate ?? "") || (enq.booking && (b.ref !== enq.booking.ref || b.flightNo !== enq.booking.flightNo || b.flightDate !== enq.booking.flightDate));
+  const formRef = useRef<HTMLFormElement>(null);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Shipment date & booking · ${enq.ref}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!changed}
+            onClick={() => {
+              if (!revealMissing(formRef.current)) return;
+              actions.updateBooking(enq.id, { shipmentDate: date, ...(enq.booking && { booking: b }) });
+              onClose();
+            }}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form ref={formRef} className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
+        <Field label="Shipment Date *">
+          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+        </Field>
+        {enq.booking && (
+          <>
+            <Field label="Booking reference *">
+              <Input value={b.ref} onChange={(e) => setB({ ...b, ref: e.target.value })} required />
+            </Field>
+            <Field label="Flight no. *">
+              <Input value={b.flightNo} onChange={(e) => setB({ ...b, flightNo: e.target.value })} required />
+            </Field>
+            <Field label="Flight date *">
+              <Input type="date" value={b.flightDate} onChange={(e) => setB({ ...b, flightDate: e.target.value })} required />
+            </Field>
+          </>
+        )}
+        <p className="text-xs text-slate-500 sm:col-span-2">{enq.jobId ? "The job's booking reference and flight are updated too. " : ""}The change is kept as a version of the enquiry.</p>
+      </form>
+    </Modal>
   );
 }
 

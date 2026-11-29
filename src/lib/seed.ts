@@ -541,7 +541,8 @@ export function createSeed(): State {
       commodity: "COTTON GARMENTS",
       rate: "130+15",
       invoiceNo: "ABC/EXP/0912",
-      iataCode: "AI",
+      iataCode: "14-3 1234/0011",
+      onBehalfOf: "Kochi",
       airlineId: "al-ai",
     }),
     job({
@@ -565,7 +566,8 @@ export function createSeed(): State {
       commodity: "FRESH FLOWERS",
       rate: "320+20",
       invoiceNo: "229/25-26",
-      iataCode: "QR",
+      iataCode: "14-3 1234/0011",
+      onBehalfOf: "Kochi",
       airlineId: "al-qr",
       uploadCompletedAt: ago(7),
       merged: { at: ago(7), order: ["awb"], fileName: `${jobRef(2)}-documents.pdf`, size: 0, skipped: [] },
@@ -912,6 +914,7 @@ export function createSeed(): State {
       { id: "nt-1", at: ago(5), enquiryId: "en-1", to: "+91 98470 11223", channel: "WhatsApp", message: "Booking confirmed on AI 933. Booking ref TGL002." },
     ],
     audit: [],
+    versions: [],
     counters: { enquiry: 5, quote: 4, reservation: 11, job: 2, invoice: 1, proforma: 1, hawb: 0, creditNote: 0 },
   };
 }

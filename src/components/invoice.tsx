@@ -65,14 +65,14 @@ export function emptyInvoice(customerId = "", stakeholderType: StakeholderType =
   };
 }
 
-/** Invoice cum packing list, laid out like the customer's sample (008 INDOGA INVOICE) */
+/** Invoice cum packing list, laid out like the customer's sample (008 INDOGA INVOICE); item 14: in colour */
 export function InvoiceDocument({ inv }: { inv: CustomerInvoice }) {
   const t = invoiceTotals(inv);
-  const cell = "border border-slate-800 px-2 py-1 align-top";
-  const label = "font-bold";
+  const cell = "border border-[#9fb3d9] px-2 py-1 align-top";
+  const label = "font-bold text-[var(--doc-primary)]";
   return (
-    <div className="doc-sheet overflow-x-auto bg-white text-[0.6875rem] text-slate-900">
-      <table className="w-full min-w-[44rem] border-collapse font-serif">
+    <div className="doc-sheet overflow-x-auto bg-white text-[0.6875rem] text-[var(--doc-ink)]">
+      <table className="w-full min-w-[44rem] border-collapse">
         <colgroup>
           <col className="w-[24%]" />
           <col className="w-[22%]" />
@@ -83,7 +83,7 @@ export function InvoiceDocument({ inv }: { inv: CustomerInvoice }) {
         </colgroup>
         <tbody>
           <tr>
-            <td colSpan={6} className={`${cell} text-center text-base font-bold`}>
+            <td colSpan={6} className="border border-[var(--doc-ink)] bg-[linear-gradient(110deg,var(--doc-ink),var(--doc-primary))] px-2 py-2 text-center text-base font-bold tracking-[0.18em] text-white">
               INVOICE CUM PACKING LIST
             </td>
           </tr>
@@ -92,7 +92,7 @@ export function InvoiceDocument({ inv }: { inv: CustomerInvoice }) {
               <div className={label}>Exporter :</div>
               <div className="font-bold whitespace-pre-line uppercase">{inv.exporter}</div>
             </td>
-            <td colSpan={3} className={cell}>
+            <td colSpan={3} className={`${cell} bg-[var(--doc-soft)]`}>
               <div className={label}>Invoice No:</div>
               <div className="font-bold">{inv.no}</div>
               <div className="font-bold">Date :{fmtDot(inv.date)}</div>
@@ -159,7 +159,7 @@ export function InvoiceDocument({ inv }: { inv: CustomerInvoice }) {
               <div className="pt-3 text-center font-bold uppercase">{inv.terms}</div>
             </td>
           </tr>
-          <tr className="text-center font-bold">
+          <tr className="text-center font-bold [&>td]:border-[var(--doc-ink)] [&>td]:bg-[var(--doc-ink)] [&>td]:text-white">
             <td colSpan={2} className={cell}>
               Description of Goods · HSN Code
             </td>
@@ -185,42 +185,42 @@ export function InvoiceDocument({ inv }: { inv: CustomerInvoice }) {
             </td>
           </tr>
           <tr>
-            <td colSpan={2} className="border-x border-slate-800 px-2 pt-3 pb-2 font-bold uppercase">
+            <td colSpan={2} className="border-x border-[#9fb3d9] px-2 pt-3 pb-2 font-bold uppercase">
               <span className="inline-block w-20">{inv.marks}</span> {inv.packageRange}
             </td>
-            <td className="border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
+            <td className="border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
           </tr>
           {inv.items.map((i) => (
             <tr key={i.id} className="font-bold">
-              <td className="border-l border-slate-800" />
-              <td className="border-r border-slate-800 px-2 py-0.5 uppercase">
+              <td className="border-l border-[#9fb3d9]" />
+              <td className="border-r border-[#9fb3d9] px-2 py-0.5 uppercase">
                 {i.description}
                 {i.hsn && <span className="ml-2 font-normal">HSN {i.hsn}</span>}
               </td>
-              <td className="border-x border-slate-800 px-2 py-0.5 text-center tabular-nums">{i.packages || ""}</td>
-              <td className="border-x border-slate-800 px-2 py-0.5 text-right tabular-nums">{f2(i.quantity)}</td>
-              <td className="border-x border-slate-800 px-2 py-0.5 text-right tabular-nums">{f2(i.rate)}</td>
-              <td className="border-x border-slate-800 px-2 py-0.5 text-right tabular-nums">{f2(itemAmount(i))}</td>
+              <td className="border-x border-[#9fb3d9] px-2 py-0.5 text-center tabular-nums">{i.packages || ""}</td>
+              <td className="border-x border-[#9fb3d9] px-2 py-0.5 text-right tabular-nums">{f2(i.quantity)}</td>
+              <td className="border-x border-[#9fb3d9] px-2 py-0.5 text-right tabular-nums">{f2(i.rate)}</td>
+              <td className="border-x border-[#9fb3d9] px-2 py-0.5 text-right tabular-nums">{f2(itemAmount(i))}</td>
             </tr>
           ))}
           <tr>
-            <td colSpan={2} className="h-10 border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
-            <td className="border-x border-slate-800" />
+            <td colSpan={2} className="h-10 border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
+            <td className="border-x border-[#9fb3d9]" />
           </tr>
-          <tr className="font-bold">
+          <tr className="bg-[var(--doc-cream)] font-bold">
             <td colSpan={2} className={cell} />
             <td className={`${cell} text-center tabular-nums`}>{t.packages}</td>
             <td className={`${cell} text-right tabular-nums`}>{f2(t.quantity)}</td>
             <td className={cell} />
             <td className={`${cell} text-right tabular-nums`}>{f2(t.amount)}</td>
           </tr>
-          <tr className="font-bold">
+          <tr className="bg-[var(--doc-cream)] font-bold">
             <td colSpan={2} className={cell}>
               GR:WT: <span className="ml-3 tabular-nums">{inv.grossWeight || ""}</span>
             </td>
@@ -230,20 +230,20 @@ export function InvoiceDocument({ inv }: { inv: CustomerInvoice }) {
             <td className={`${cell} text-right tabular-nums`}>{f2(t.amount)}</td>
           </tr>
           <tr>
-            <td colSpan={6} className={`${cell} h-14`}>
-              Amount Chargeable : {amountChargeable(t.amount, inv.currency)}
+            <td colSpan={6} className={`${cell} h-14 bg-[var(--doc-mint)]`}>
+              <span className={label}>Amount Chargeable :</span> {amountChargeable(t.amount, inv.currency)}
             </td>
           </tr>
           <tr>
-            <td colSpan={4} className="border-l border-slate-800 px-2 pt-6 pb-1 font-bold align-bottom">
+            <td colSpan={4} className="border-l border-[#9fb3d9] px-2 pt-6 pb-1 font-bold align-bottom">
               Declaration :<div className="max-w-sm font-bold">{inv.declaration}</div>
             </td>
-            <td colSpan={2} className="border border-slate-800 px-2 pt-10 pb-1 align-bottom font-bold">
+            <td colSpan={2} className="border border-[#9fb3d9] bg-[var(--doc-soft)] px-2 pt-10 pb-1 align-bottom font-bold">
               Signature &amp; Date <span className="ml-3">{fmtDot(inv.date)}</span>
             </td>
           </tr>
           <tr>
-            <td colSpan={6} className="border-b border-slate-800" />
+            <td colSpan={6} className="border-b border-[#9fb3d9]" />
           </tr>
         </tbody>
       </table>

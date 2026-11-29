@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type CustomerInput, useStore } from "@/lib/store";
 import { STAKEHOLDER_TYPES, type Customer, type StakeholderType } from "@/lib/types";
 import { isEmail } from "@/lib/utils";
-import { Button, DISCARD_CHANGES, Field, Input, Modal, SectionTitle, Select } from "./ui";
+import { Button, DISCARD_CHANGES, Field, Input, Modal, SectionTitle, Select, LabelText, revealMissing } from "./ui";
 import { DocumentsInput, MultiValueInput, splitPrimary } from "./inputs";
 
 const blank = (type: StakeholderType): CustomerInput => ({
@@ -38,11 +38,14 @@ export function StakeholderFormModal({ existing, defaultType = "Shipper", onClos
   const [start] = useState(() => JSON.stringify(f));
   const [emails, setEmails] = useState<string[]>(existing ? [existing.email, ...existing.altEmails] : [""]);
   const [phones, setPhones] = useState<string[]>(existing ? [existing.phone, ...existing.altPhones] : [""]);
+  // Item 17: copied (CC) on every pre-alert for this stakeholder's shipments
+  const [preAlert, setPreAlert] = useState<string[]>(existing?.preAlertEmails?.length ? existing.preAlertEmails : [""]);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const set = <K extends keyof CustomerInput>(k: K, v: CustomerInput[K]) => setF((x) => ({ ...x, [k]: v }));
   const text = (k: keyof CustomerInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => set(k, e.target.value as never);
   const e = splitPrimary(emails);
   const p = splitPrimary(phones);
-  const emailsValid = emails.every((v) => !v.trim() || isEmail(v));
+  const emailsValid = [...emails, ...preAlert].every((v) => !v.trim() || isEmail(v));
   const codeTaken = !!f.code && state.customers.some((c) => c.id !== existing?.id && c.code.toUpperCase() === f.code.toUpperCase());
   const missing = [
     !f.name.trim() && "Company Name",
@@ -60,7 +63,7 @@ export function StakeholderFormModal({ existing, defaultType = "Shipper", onClos
 
   const save = (status: Customer["status"]) => {
     const saved = actions.saveCustomer(
-      { ...f, status, code: f.code.trim().toUpperCase(), email: e.primary, altEmails: e.others, phone: p.primary, altPhones: p.others },
+      { ...f, status, code: f.code.trim().toUpperCase(), email: e.primary, altEmails: e.others, phone: p.primary, altPhones: p.others, preAlertEmails: preAlert.map((x) => x.trim()).filter(Boolean) },
       existing?.id,
     );
     onSaved?.(saved);
@@ -83,35 +86,42 @@ export function StakeholderFormModal({ existing, defaultType = "Shipper", onClos
           <Button variant="secondary" disabled={!f.name.trim() || !emailsValid || codeTaken} onClick={() => save("Draft")} title="Save what you have; finish it later">
             Save Draft
           </Button>
-          <Button disabled={missing.length > 0 || !emailsValid || codeTaken} onClick={() => save(existing && existing.status === "Inactive" ? "Inactive" : "Active")}>
+          <Button
+            disabled={!emailsValid || codeTaken}
+            onClick={() => {
+              // Item 20b: outline what's missing and move to it
+              if (!revealMissing(bodyRef.current) || missing.length) return;
+              save(existing && existing.status === "Inactive" ? "Inactive" : "Active");
+            }}
+          >
             Submit
           </Button>
         </>
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-3" ref={bodyRef}>
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <Field label="Type *">
-            <Select value={f.type} onChange={text("type")}>
+            <Select required value={f.type} onChange={text("type")}>
               {STAKEHOLDER_TYPES.map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </Select>
           </Field>
           <Field label="Company Name *" className="sm:col-span-2">
-            <Input value={f.name} onChange={text("name")} />
+            <Input required value={f.name} onChange={text("name")} />
           </Field>
           <Field label="Company Code" hint={codeTaken ? <span className="text-red-600">Already used by another stakeholder</span> : "Used as Customer Code in reference numbers"}>
             <Input value={f.code} maxLength={8} onChange={(ev) => set("code", ev.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />
           </Field>
           <Field label="Address 1 *" className="sm:col-span-2">
-            <Input value={f.address1} onChange={text("address1")} />
+            <Input required value={f.address1} onChange={text("address1")} />
           </Field>
           <Field label="Address 2" className="sm:col-span-2">
             <Input value={f.address2} onChange={text("address2")} />
           </Field>
           <Field label="Country *">
-            <Input value={f.country} onChange={text("country")} list="party-countries" />
+            <Input required value={f.country} onChange={text("country")} list="party-countries" />
             <datalist id="party-countries">
               {countries.map((c) => (
                 <option key={c} value={c} />
@@ -119,13 +129,13 @@ export function StakeholderFormModal({ existing, defaultType = "Shipper", onClos
             </datalist>
           </Field>
           <Field label="State/Province *">
-            <Input value={f.state} onChange={text("state")} />
+            <Input required value={f.state} onChange={text("state")} />
           </Field>
           <Field label="City *">
-            <Input value={f.city} onChange={text("city")} />
+            <Input required value={f.city} onChange={text("city")} />
           </Field>
           <Field label="Postal Code *">
-            <Input value={f.postalCode} onChange={text("postalCode")} />
+            <Input required value={f.postalCode} onChange={text("postalCode")} />
           </Field>
         </section>
 
@@ -133,21 +143,26 @@ export function StakeholderFormModal({ existing, defaultType = "Shipper", onClos
           <SectionTitle>Primary contact details</SectionTitle>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="First Name *">
-              <Input value={f.firstName} onChange={text("firstName")} />
+              <Input required value={f.firstName} onChange={text("firstName")} />
             </Field>
             <Field label="Middle Name">
               <Input value={f.middleName} onChange={text("middleName")} />
             </Field>
             <Field label="Last Name *">
-              <Input value={f.lastName} onChange={text("lastName")} />
+              <Input required value={f.lastName} onChange={text("lastName")} />
             </Field>
             <div className="sm:col-span-2">
-              <div className="mb-1 text-xs font-medium text-slate-700">Email *</div>
-              <MultiValueInput label="Email" type="email" values={emails} onChange={setEmails} addLabel="Add email" />
+              <div className="mb-1 text-xs font-medium text-slate-700"><LabelText text="Email *" /></div>
+              <MultiValueInput label="Email" type="email" values={emails} onChange={setEmails} addLabel="Add email" required />
             </div>
             <div>
-              <div className="mb-1 text-xs font-medium text-slate-700">Contact Number *</div>
-              <MultiValueInput label="Contact number" type="tel" values={phones} onChange={setPhones} addLabel="Add number" />
+              <div className="mb-1 text-xs font-medium text-slate-700"><LabelText text="Contact Number *" /></div>
+              <MultiValueInput label="Contact number" type="tel" values={phones} onChange={setPhones} addLabel="Add number" required />
+            </div>
+            <div className="sm:col-span-3">
+              <div className="mb-1 text-xs font-medium text-slate-700">Email IDs for Pre-alert to Shipper</div>
+              <MultiValueInput label="Pre-alert email" type="email" values={preAlert} onChange={setPreAlert} addLabel="Add pre-alert email" />
+              <p className="mt-1 text-xs text-slate-500">These addresses are added to CC automatically when a pre-alert is sent for this stakeholder&apos;s shipments.</p>
             </div>
           </div>
         </section>

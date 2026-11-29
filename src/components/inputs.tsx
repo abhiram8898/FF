@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, FileText, ImagePlus, Plus, Trash2, Upload } from "lucide-react";
-import type { StoredDoc } from "@/lib/types";
-import { MAX_KEPT_FILE, cn, fmtDate, fmtSize, isEmail, readFileAsDataUrl, toStoredDocs } from "@/lib/utils";
-import { Button, Input } from "./ui";
+import { Download, Eye, FileText, ImagePlus, Plus, Trash2, Upload } from "lucide-react";
+import type { DimRow, StoredDoc } from "@/lib/types";
+import { MAX_KEPT_FILE, balanceDims, cn, fmtDate, fmtSize, isEmail, openStoredDoc, readFileAsDataUrl, toStoredDocs, uid, volumeCbm } from "@/lib/utils";
+import { Button, Field, Input } from "./ui";
 
 /** Several emails or phone numbers; the first one is the primary */
 export function MultiValueInput({
@@ -13,12 +13,15 @@ export function MultiValueInput({
   onChange,
   type,
   addLabel,
+  required,
 }: {
   label: string;
   values: string[];
   onChange: (values: string[]) => void;
   type: "email" | "tel";
   addLabel: string;
+  /** The first (primary) value must be filled in */
+  required?: boolean;
 }) {
   const rows = values.length ? values : [""];
   const set = (i: number, v: string) => onChange(rows.map((x, j) => (j === i ? v : x)));
@@ -34,6 +37,7 @@ export function MultiValueInput({
                 value={v}
                 aria-label={`${label} ${i + 1}`}
                 aria-invalid={bad}
+                required={required && i === 0}
                 placeholder={i === 0 ? "Primary" : "Additional"}
                 onChange={(e) => set(i, e.target.value)}
                 className={cn(bad && "border-red-300")}
@@ -86,9 +90,14 @@ export function DocList({ docs, onRemove, onRename }: { docs: StoredDoc[]; onRem
             </div>
           </div>
           {d.dataUrl && (
-            <a href={d.dataUrl} download={d.fileName} className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label={`Download ${d.title}`} title="Download">
-              <Download size={14} />
-            </a>
+            <>
+              <button type="button" onClick={() => openStoredDoc(d)} className="rounded p-1.5 text-sky-600 hover:bg-sky-50 hover:text-sky-800" aria-label={`View ${d.title}`} title="View">
+                <Eye size={14} />
+              </button>
+              <a href={d.dataUrl} download={d.fileName} className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900" aria-label={`Download ${d.title}`} title="Download">
+                <Download size={14} />
+              </a>
+            </>
           )}
           {onRemove && (
             <button type="button" onClick={() => onRemove(d.id)} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${d.title}`}>
@@ -127,6 +136,65 @@ export function DocumentsInput({ value, onChange, titled }: { value: StoredDoc[]
         <span className="text-xs text-slate-500">Any file type. Files up to {fmtSize(MAX_KEPT_FILE)} can be opened again later.</span>
       </div>
       <DocList docs={value} onRemove={(id) => onChange(value.filter((d) => d.id !== id))} onRename={(id, t) => onChange(value.map((d) => (d.id === id ? { ...d, title: t } : d)))} />
+    </div>
+  );
+}
+
+/**
+ * Items 8 & 9: cargo dimensions as rows, each with its own package count and CBM. The rows are kept adding
+ * up to the shipment's Number of Packages: give the first size 50 of 100 packages and a row for the other
+ * 50 appears. A size can also be added by hand.
+ */
+export function DimensionRows({ rows, total, onChange, disabled }: { rows: DimRow[]; total: number; onChange: (rows: DimRow[]) => void; disabled?: boolean }) {
+  const counted = rows.reduce((t, r) => t + (r.packages || 0), 0);
+  const over = counted > total;
+  const set = (id: string, patch: Partial<DimRow>) => {
+    const next = rows.map((r) => (r.id === id ? { ...r, ...patch } : r));
+    onChange("packages" in patch ? balanceDims(next, total, id) : next);
+  };
+  const num = (id: string, k: keyof Omit<DimRow, "id">) => (e: React.ChangeEvent<HTMLInputElement>) => set(id, { [k]: Math.max(0, Number(e.target.value)) });
+  return (
+    <div className="space-y-2">
+      {rows.map((r, i) => (
+        <div key={r.id} className="grid grid-cols-2 items-end gap-3 sm:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1fr)_auto]">
+          <Field label={i ? `Length (cm) · size ${i + 1}` : "Length (cm)"}>
+            <Input type="number" min="0" value={r.length} disabled={disabled} onChange={num(r.id, "length")} />
+          </Field>
+          <Field label="Width (cm)">
+            <Input type="number" min="0" value={r.width} disabled={disabled} onChange={num(r.id, "width")} />
+          </Field>
+          <Field label="Height (cm)">
+            <Input type="number" min="0" value={r.height} disabled={disabled} onChange={num(r.id, "height")} />
+          </Field>
+          <Field label="Number of Packages">
+            <Input type="number" min="0" value={r.packages} disabled={disabled} aria-invalid={over && i === rows.length - 1} onChange={num(r.id, "packages")} />
+          </Field>
+          <Field label="Volume (CBM)" hint={i === rows.length - 1 ? "Packages × L × W × H" : undefined}>
+            <Input value={volumeCbm({ packages: 0, length: 0, width: 0, height: 0, dimensions: [r] }).toFixed(4)} readOnly disabled />
+          </Field>
+          <div className="pb-0.5">
+            {rows.length > 1 && !disabled ? (
+              <button type="button" onClick={() => onChange(balanceDims(rows.filter((x) => x.id !== r.id), total))} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove size ${i + 1}`}>
+                <Trash2 size={14} />
+              </button>
+            ) : (
+              <span className="block w-7" aria-hidden />
+            )}
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className={cn(over ? "font-medium text-red-600" : counted === total ? "text-emerald-700" : "text-slate-500")} aria-live="polite">
+          {rows.length > 1 && `${rows.map((r) => r.packages || 0).join(" + ")} = `}
+          {counted} of {total} packages
+          {over ? ` · the sizes count ${counted - total} more than the Number of Packages` : counted === total ? " · tallied" : ""}
+        </span>
+        {!disabled && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => onChange([...rows, { id: uid(), length: 0, width: 0, height: 0, packages: 0 }])}>
+            <Plus size={13} aria-hidden /> Add another size
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
