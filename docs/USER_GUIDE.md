@@ -28,11 +28,11 @@ This guide explains how to use the application from start to finish:
    - 5.6 [Airline replies: Add to Enquiry](#56-airline-replies-add-to-enquiry)
    - 5.7 [Create the quotation](#57-create-the-quotation)
    - 5.8 [Preview and Send to Customer](#58-preview-and-send-to-customer)
-   - 5.9 [Quotation Actions: status and reminders](#59-quotation-actions-status-and-reminders)
-   - 5.10 [Confirm the shipment date](#510-confirm-the-shipment-date)
-   - 5.11 [Book in the airline portal](#511-book-in-the-airline-portal)
+   - 5.9 [Change Quotation Status: the client's decision](#59-change-quotation-status-the-clients-decision)
+   - 5.10 [Confirm the shipment date (Job screen)](#510-confirm-the-shipment-date-job-screen)
+   - 5.11 [Book in the airline portal (Job screen)](#511-book-in-the-airline-portal-job-screen)
    - 5.12 [Booking documents: upload, view and send](#512-booking-documents-upload-view-and-send)
-   - 5.13 [Convert quotation to job](#513-convert-quotation-to-job)
+   - 5.13 [The job's details](#513-the-jobs-details)
    - 5.14 [Execute the AWB (Master first, then House AWBs)](#514-execute-the-awb-master-first-then-house-awbs)
    - 5.15 [Documents, merge and pre-alert](#515-documents-merge-and-pre-alert)
    - 5.16 [Shipment Tracking](#516-shipment-tracking)
@@ -93,35 +93,43 @@ flowchart TD
     E --> F
     F --> G[Create Job Quotation]
     G --> H[Save & Send to customer]
-    H --> I{Client confirms?}
-    I -- Rate confirmed --> J[Waiting for Shipment Date]
-    J --> K[Booking in Progress<br/><i>airline portal</i>]
-    K --> L[Booking Confirmed]
-    L --> N[Convert to Job<br/><i>On behalf of branch</i>]
-    N --> O[Execute AWB<br/><i>Master, then House AWBs</i>]
+    H --> I{Client confirms?<br/><i>Change Quotation Status</i>}
+    I -- "Confirmed · job created" --> J[Job: confirm the shipment date]
+    J --> K[Job: book in the airline portal]
+    K --> L[Job: Booking Confirmed]
+    L --> O[Job: Execute AWB<br/><i>Master, then House AWBs</i>]
     O --> P[Upload & merge documents]
     P --> Q[Send Pre-alert to Shipper]
     Q --> R[Complete → Shipment Tracking]
     I -- No --> X[Cancelled / Lost]
 ```
 
-The **workflow tracker** (13 steps) is shown on every screen of a shipment: **Add Enquiry**, the enquiry page, the quotation (including *Quote Confirmation Pending*), Convert to Job and the job page. Each step that is done or in progress is a link: **click its circle to jump back to that stage** and view or edit what was saved there ([5.17](#517-going-back-to-an-earlier-stage-and-versions)).
+**Enquiry and Job are separate.** The **Enquiry screen** covers the enquiry up to the client's decision: **Add Enquiry → Rate request → Send Quotation → Change Quotation Status**. When the quotation is marked **Confirmed by the client**, a **job is created automatically** and everything after that happens on the **Job screen**: shipment date, booking, AWB, documents, pre-alert and tracking.
 
-| # | Step | Status when this step is in progress | Clicking it opens |
+Each screen has its own **workflow tracker**. A step that is done or in progress is a link: **click its circle to jump back to that stage** and view or edit what was saved there ([5.17](#517-going-back-to-an-earlier-stage-and-versions)).
+
+**Enquiry tracker** (Add Enquiry, enquiry page, quotation). Once the quotation is confirmed, all four steps are done and a **Continues on job →** link opens the job.
+
+| # | Step | In progress while | Clicking it opens |
 |---|---|---|---|
-| 1 | Enquiry | (Add Enquiry, before the first save) | Edit Enquiry |
+| 1 | Enquiry | Add Enquiry (before the first save) | Edit Enquiry |
 | 2 | Airline Rates | New Enquiry / Rate Requested | Compare Available Rate |
 | 3 | Quotation | Rate Received | The quotation |
 | 4 | Client Confirmation | Quote Confirmation Pending | Quotation Actions |
-| 5 | Shipment Date | Waiting for Shipment Date | Shipment Record (edit date / booking) |
-| 6 | Booking | Booking in Progress | Shipment Record (edit date / booking) |
-| 7 | Job | Booking Confirmed | The job |
-| 8 | AWB | AWB In Progress | The AWB form |
-| 9 | Upload Documents | AWB Executed, Pending Documents | Documents (upload) |
-| 10 | Merge Documents | Documents Uploaded | The job's Next action |
-| 11 | Send Pre-alert | Pre-alert Pending | The job's Next action |
-| 12 | Complete | Booking Completed | The job |
-| 13 | Shipment Tracking | Departed / Cargo In Transit | Shipment Tracking screenshots |
+
+**Job tracker** (job page), with a **← From enquiry** link back:
+
+| # | Step | In progress while (job status) | Clicking it opens |
+|---|---|---|---|
+| 1 | Job | (created at the client's confirmation) | The job |
+| 2 | Shipment Date | Waiting for Shipment Date | Shipment date & booking |
+| 3 | Booking | Booking in Progress | Shipment date & booking |
+| 4 | AWB | Booking Confirmed / AWB In Progress | The AWB form |
+| 5 | Upload Documents | AWB Executed, Pending Documents | Documents (upload) |
+| 6 | Merge Documents | Documents Uploaded | The job's Next action |
+| 7 | Send Pre-alert | Pre-alert Pending | The job's Next action |
+| 8 | Complete | Booking Completed | The job |
+| 9 | Shipment Tracking | Departed / Cargo In Transit | Shipment Tracking screenshots |
 
 ---
 
@@ -418,51 +426,51 @@ Result:
 - the mail is recorded in Email Logs
 - a WhatsApp notification is sent to the client (if enabled in Settings → Alerts)
 
-### 5.9 Quotation Actions: status and reminders
+### 5.9 Change Quotation Status: the client's decision
 
-Open **Quotation Actions** (on the quotation screen) or **⋮ → Update status / Reminder** (Quotations list):
+Open **Quotation Actions** (on the quotation screen, or the **Client Confirmation** step) or **⋮ → Status Change / Reminder** (Quotations list):
 
-- **Update Status**: Draft · Quote Confirmation Pending · Waiting for Shipment Date · Booking in Progress · Booking Confirmed · Cancelled · Lost
+- **Update Status**: Draft · Quote Confirmation Pending · **Confirmed by the client (creates the job)** · Cancelled · Lost
 - **Send Reminder**: opens Compose Email with a reminder to the customer (available after the quotation is sent)
 - Shows when it was sent and how many reminders went out
 
-**When the client confirms the rate** but not the date, set **Waiting for Shipment Date**. If the date is already known, you can go straight to **Booking in Progress**.
+**When the client confirms**, choose *Confirmed by the client* and **Update Status**. A **job** is created from the quotation (status **Waiting for Shipment Date**) and opens straight away. The enquiry and quotation then follow the job's status; their status can't be changed from the Enquiry screen any more.
 
-The enquiry status always follows the quotation status.
+### 5.10 Confirm the shipment date (Job screen)
 
-### 5.10 Confirm the shipment date
-
-Status **Waiting for Shipment Date**: the enquiry's Next action asks you to follow up with the client.
+Job status **Waiting for Shipment Date**: the job's Next action asks you to follow up with the client.
 
 1. Enter the **Confirmed shipment date**.
 2. Click **Confirm shipment date**.
 
-The status becomes **Booking in Progress**.
+The job moves to **Booking in Progress** (the enquiry and quotation follow).
 
-### 5.11 Book in the airline portal
+### 5.11 Book in the airline portal (Job screen)
 
-Status **Booking in Progress**: the Next action panel shows:
+Job status **Booking in Progress**: the job's Next action shows:
 
 - **Open <carrier> portal**: the airline's booking portal (from the Airline master), in a new tab
 - **Flight routings (Flightradar24)** and **Flights POL → POD (Skyscanner)**: free sources to check flight routings
 
 After booking in the portal, enter the **Booking reference**, **Flight no.** (pre-filled with the airline code) and **Flight date** (pre-filled with the shipment date). Click **Booking Confirmed**.
 
-Result: status **Booking Confirmed**, and the client gets a WhatsApp notification.
+Result: the job takes the booking reference and flight and moves to **Booking Confirmed**; the client gets a WhatsApp notification. Next action: **Execute AWB** (saving the AWB moves the job to *AWB In Progress*).
+
+The shipment date and booking stay editable: **Shipment date & booking → Edit** on the job page (or click the *Shipment Date* / *Booking* step).
 
 ### 5.12 Booking documents: upload, view and send
 
-From **Booking in Progress** on, documents can be handled **before the AWB is executed**. On the enquiry's Next action (and later in the **Documents** card of the enquiry and the job):
+From **Booking in Progress** on, documents can be handled **before the AWB is executed**, on the job: in its Next action while booking, and in the **Documents** card of the job page:
 
 1. Type a **title** (e.g. *Shipping Bill*, *Booking Confirmation*, *Packing List*) and click **Upload documents**.
 2. Each document has **View** (opens it in a new tab), **Download** and **Remove**; the title can be edited in place.
 3. **Send documents**: tick the documents to attach, then the Compose Email opens (to the customer and shipper). The mail is logged as *Documents*.
 
-When the job is created, these documents become the job's documents, so they are ready to merge after the AWB.
+They are the job's documents, ready to merge after the AWB.
 
-### 5.13 Convert quotation to job
+### 5.13 The job's details
 
-**Convert to Job** opens the Booking/Job form, pre-filled from the quotation, with the workflow tracker on top.
+The job is created from the quotation when the client confirms it ([5.9](#59-change-quotation-status-the-clients-decision)). Its fields are pre-filled and edited on the job page (**Save changes**). (**Activate Job** from a reserved shipment still opens this form first.)
 
 | Field | Notes |
 |---|---|
@@ -524,13 +532,11 @@ The step after **Complete**. Once the booking is completed or the shipment has d
 | Area | Contents |
 |---|---|
 | Header buttons | **Edit Enquiry** (at any stage), **Versions**, **Change Status**, **Notify Client** |
-| Workflow tracker | The 13 steps; click a completed step to open it (or a red note if the enquiry is Cancelled / Lost / On Hold) |
-| Next action | The action for the current status (see [section 10](#10-statuses)) |
+| Workflow tracker | The 4 enquiry steps; click a completed step to open it. After confirmation, **Continues on job →** opens the job. |
+| Next action | The action for the current status (see [section 10](#10-statuses)). Once confirmed: *the shipment continues on job …* with **Open the job**. |
 | Enquiry Details | Every field from the form, including volume (CBM) |
 | Forwarded Rate Requests | Airlines asked, reminders, responses ([5.5](#55-follow-up-view-requests-and-send-reminders)) |
-| Documents | Upload, view and send documents ([5.12](#512-booking-documents-upload-view-and-send)) |
-| Shipment Record | Quotation, grand total, shipment date, booking, flight, job; **Edit date / booking** |
-| Shipment Tracking | Screenshots after the booking is complete ([5.16](#516-shipment-tracking)) |
+| Shipment Record | Quotation, grand total, shipment date, booking, flight and the job (read-only; edited on the job) |
 | Sidebar | Source email · Route insights · **Activity** (every email and client notification for this enquiry, newest first) |
 
 **Change Status** lets you set any status manually (for example *Cancelled* or *Lost*, or to reopen an enquiry).
@@ -604,16 +610,16 @@ To keep the app usable, Settings won't save an empty reference prefix, an empty 
 
 ## 10. Statuses
 
-| Status | Meaning | Next action on the enquiry / job page |
+| Status | Meaning | Next action (statuses from *Waiting for Shipment Date* on belong to the job) |
 |---|---|---|
 | **New Enquiry** | Saved | Compare Available Rate, or Save & Forward |
 | **Rate Requested** | Forwarded to airlines | Wait for replies → Add to Enquiry; send reminders |
 | **Rate Received** | An airline rate was added | Compare Available Rate → Use Rate |
 | **Quote Confirmation Pending** | Quotation emailed | Quotation Actions: update status / send reminder |
-| **Waiting for Shipment Date** | Rate confirmed, date pending | Confirm shipment date |
-| **Booking in Progress** | Booking in the airline portal | Booking ref + flight → Booking Confirmed; upload documents |
-| **Booking Confirmed** | Airline confirmed | Convert to Job |
-| **AWB In Progress** | Job created | Execute AWB → send for confirmation → **Execute Final AWB** |
+| **Waiting for Shipment Date** | Client confirmed; job created | *Job:* confirm the shipment date |
+| **Booking in Progress** | Booking in the airline portal | *Job:* booking ref + flight → Booking Confirmed; upload documents |
+| **Booking Confirmed** | Airline confirmed | *Job:* Execute AWB |
+| **AWB In Progress** | AWB saved | *Job:* send for confirmation → **Execute Final AWB** |
 | **AWB Executed, Pending Documents** | AWB executed | **Upload Documents**, then mark uploading completed |
 | **Documents Uploaded** | Uploading completed | Merge Documents |
 | **Pre-alert Pending** | Documents merged | Send Pre-alert to Shipper |
@@ -687,8 +693,8 @@ Click **Reset demo data** first.
 4. **Compare Available Rate**: the pop-up has the rate-master columns. **Use Selected Rate & Create Quotation**.
 5. On the quotation, tick **Hide** on CLEARANCE CHARGES, change the chargeable weight in **Cargo** and **Save**: the enquiry follows, and **Versions** shows the change.
 6. **Preview** (hidden charge left out), **Send to Customer**: the rates table is in the email body.
-7. **Quotation Actions** → *Waiting for Shipment Date*; on the enquiry confirm the date, upload a *Shipping Bill* under Documents (**View**, **Send documents**), then **Booking Confirmed**.
-8. **Convert to Job**: change **On behalf of** and watch the **IATA Code** change. Create the job.
+7. **Quotation Actions** → *Confirmed by the client (creates the job)* → **Update Status**: the new job opens. Back on the enquiry, the tracker is complete and **Continues on job →** links to it.
+8. On the job: confirm the date, upload a *Shipping Bill* under Documents (**View**, **Send documents**), enter the booking and click **Booking Confirmed**. In the job's details change **On behalf of** and watch the **IATA Code** change, then **Save changes**.
 9. **Execute AWB**: the Master AWB opens; enter the number, **Rate / Charge** and a chargeable weight different from the booking. **Save** asks for a remark. Then **Create HAWBL** → *Copy this AWB's details* → **Save**.
 10. **Preview / Send** the Master AWB: the HAWB list and the invoice are in *Nature and Quantity of Goods*; Original 1 is green.
 
@@ -725,9 +731,9 @@ Click **Reset demo data** first.
 | Create Job Quotation: banner fields, second section, rate entry, GST, totals, T&C | [5.7](#57-create-the-quotation) |
 | Enquiry ID becomes Quotation ID | [1](#reference-numbers) |
 | Save, Save & Send, Preview, PDF, Send to Customer (email from master, PDF attached) | [5.8](#58-preview-and-send-to-customer) |
-| Status "Quote Confirmation Pending"; reminders from quotation; Quotation Actions statuses | [5.9](#59-quotation-actions-status-and-reminders) |
+| Status "Quote Confirmation Pending"; reminders from quotation; Quotation Actions statuses | [5.9](#59-change-quotation-status-the-clients-decision) |
 | Quotation list with KPI cards | [7](#7-lists-enquiries-quotations-shipments) |
-| Shipment date confirmed → "Booking in Progress"; airline portal; flight routing sources | [5.10](#510-confirm-the-shipment-date)–[5.11](#511-book-in-the-airline-portal) |
+| Shipment date confirmed → "Booking in Progress"; airline portal; flight routing sources | [5.10](#510-confirm-the-shipment-date-job-screen)–[5.11](#511-book-in-the-airline-portal-job-screen) |
 | Booking confirmed → invoice & packing list from client | [5.12](#512-booking-documents-upload-view-and-send) |
 | Master AWB (airline) / House AWB (agent, shared cargo) | [5.14](#514-execute-the-awb-master-first-then-house-awbs) |
 | Masters: Forwarders, Overseas Agents, CHA, Shipper, Airlines, Transporter, Email Logs | [8](#8-masters) |

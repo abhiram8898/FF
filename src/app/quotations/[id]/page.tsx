@@ -11,7 +11,7 @@ import { balanceDims, cn, dimRows, fmtDate, lineGst, lineNet, lineTotal, money, 
 import { AutosaveNote, Button, Card, Empty, Field, Input, KeyValue, LinkButton, PageHeader, RestoredDraft, Select, StatusBadge, Textarea, linkCls, revealMissing, useUnsavedChanges } from "@/components/ui";
 import { DuplicateQuotationModal, PreviewModal, QuotationActionsModal, SendQuotationFlow, takeActionHref } from "@/components/quotation";
 import { DimensionRows } from "@/components/inputs";
-import { WorkflowStepper, stageLinks } from "@/components/workflow";
+import { EnquiryTracker } from "@/components/workflow";
 import { VersionsButton } from "@/components/versions";
 
 export default function QuotationPage() {
@@ -148,16 +148,11 @@ function QuotationEditor({ q }: { q: Quotation }) {
             <Button variant="secondary" size="sm" onClick={() => setDialog("actions")}>
               <Settings2 size={14} /> Quotation Actions
             </Button>
-            {q.status === "Booking Confirmed" && !enq.jobId && (
-              <LinkButton size="sm" href={`/shipments/new?quotation=${q.id}`}>
-                Convert to Job <ArrowRight size={14} aria-hidden />
-              </LinkButton>
-            )}
-            {q.status !== "Draft" && !(q.status === "Booking Confirmed" && !enq.jobId) && (
+            {q.status !== "Draft" && (
               <Button
                 size="sm"
                 onClick={() => {
-                  const href = takeActionHref(q);
+                  const href = takeActionHref(q, enq.jobId);
                   if (href) router.push(href);
                   else setDialog("actions");
                 }}
@@ -171,7 +166,7 @@ function QuotationEditor({ q }: { q: Quotation }) {
 
       {/* Item 1: the tracker on the quotation screen too (Quote Confirmation Pending) */}
       <Card className="mb-3" bodyClassName="px-2 py-3">
-        <WorkflowStepper status={enq.status} links={stageLinks(state, enq)} />
+        <EnquiryTracker enq={enq} />
       </Card>
 
       {restored && dirty && (

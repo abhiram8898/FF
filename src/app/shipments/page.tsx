@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useState } from "react";
 import {
+  CalendarClock,
   CirclePause,
   CircleX,
   FileStack,
@@ -76,6 +77,14 @@ export default function BookingJobPage() {
   const is = (s: JobStatus) => (j: Job) => j.status === s;
   const KPIS: KpiDef<Job>[] = [
     { id: "all", icon: Package, label: "Bookings / Jobs" },
+    // Jobs start at the client's confirmation: shipment date and airline booking come first
+    {
+      id: "booking",
+      icon: CalendarClock,
+      tone: "sky",
+      label: "Shipment Date / Booking",
+      test: (j) => ["Waiting for Shipment Date", "Booking in Progress", "Booking Confirmed"].includes(j.status),
+    },
     { id: "awb", icon: Plane, tone: "violet", label: "AWB In Progress", test: is("AWB In Progress") },
     {
       id: "docs",
@@ -227,7 +236,7 @@ export default function BookingJobPage() {
       <JobsTabs />
 
       <KpiFilters
-        cols={6}
+        cols={4}
         rows={state.jobs}
         kpis={KPIS}
         active={kpi}

@@ -26,7 +26,7 @@ import {
 } from "@/lib/utils";
 import { AutosaveNote, Badge, Button, Card, Field, Fog, Input, PageHeader, RestoredDraft, Select, Textarea, buttonCls, revealMissing, useUnsavedChanges } from "./ui";
 import { DimensionRows } from "./inputs";
-import { RouteInsights, WorkflowStepper, stageLinks } from "./workflow";
+import { EnquiryTracker, RouteInsights } from "./workflow";
 
 /** Best-effort extraction of enquiry fields from a customer's email */
 function parseEmail(email: InboxEmail, ports: Port[], packageTypes: string[]): Partial<EnquiryInput> {
@@ -269,7 +269,7 @@ export function EnquiryForm({ existing, email }: { existing?: Enquiry; email?: I
 
       {/* Item 1: the workflow tracker from the very first screen */}
       <Card className="mb-3" bodyClassName="px-2 py-3">
-        {existing ? <WorkflowStepper status={existing.status} links={stageLinks(state, existing)} /> : <WorkflowStepper status="New Enquiry" active={0} />}
+        <EnquiryTracker enq={existing} />
       </Card>
 
       {restored && dirty && (

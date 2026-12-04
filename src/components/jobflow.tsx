@@ -11,6 +11,8 @@ import { ComposeEmail } from "./ComposeEmail";
 import { AwbFormModal, AwbPicker, AwbPreviewModal, AwbStatusModal, awbLabel } from "./awb";
 import { invoiceTotals } from "./invoice";
 import { DocumentsInput } from "./inputs";
+import { BookingForm, ShipmentDateForm } from "./bookingflow";
+import { DocumentsPanel } from "./shipmentdocs";
 import { Badge, Button, Fog, LinkButton, Modal } from "./ui";
 
 /** Line status shown on the Documents screen; documents can be uploaded before the AWB is executed (item 15) */
@@ -490,7 +492,34 @@ export function JobNextAction({ job, initial }: { job: Job; initial?: JobDialog 
   );
 
   let body: React.ReactNode;
+  const enq = state.enquiries.find((e) => e.id === job.enquiryId);
+  const carrier = state.airlines.find((a) => a.id === job.airlineId);
   switch (job.status) {
+    // The client confirmed the quotation: the job starts here (the Enquiry screen stops at the confirmation)
+    case "Waiting for Shipment Date":
+      body = enq ? <ShipmentDateForm enq={enq} /> : row(<>Waiting for the shipment date.</>, null);
+      break;
+    case "Booking in Progress":
+      body = enq ? (
+        <>
+          <BookingForm enq={enq} portalUrl={carrier?.portalUrl} carrierName={carrier?.name} carrierCode={carrier?.code} />
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <h3 className="mb-2 text-sm font-semibold text-slate-800">Documents</h3>
+            <DocumentsPanel job={job} bare />
+          </div>
+        </>
+      ) : (
+        row(<>Booking in progress with the airline.</>, null)
+      );
+      break;
+    case "Booking Confirmed":
+      body = row(
+        <>
+          Booking <b>{job.bookingRef || enq?.booking?.ref}</b> is confirmed ({job.flightNo} · {fmtDate(job.flightDate)}). Next action: <b>Execute AWB</b>.
+        </>,
+        <Button onClick={() => setDialog(awb ? "editAwb" : "awb")}>{awb ? "Edit AWB" : "Execute AWB"}</Button>,
+      );
+      break;
     case "AWB In Progress":
       body = awb
         ? row(

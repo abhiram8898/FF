@@ -281,18 +281,27 @@ export function SendQuotationFlow({ q, reminder, onClose }: { q: Quotation; remi
 }
 
 /**
- * Where "Take Action" leads for a quotation: the editor while it's a draft, the status / reminder
- * dialog while waiting on the client (null), and otherwise the enquiry's next step
- * (shipment date, booking, documents…).
+ * Where "Take Action" leads for a quotation: the editor while it's a draft, the status / reminder dialog while
+ * waiting on the client (null), and once confirmed the job, where the shipment continues.
  */
-export function takeActionHref(q: Quotation): string | null {
+export function takeActionHref(q: Quotation, jobId?: string): string | null {
   if (q.status === "Draft") return `/quotations/${q.id}`;
   if (q.status === "Quote Confirmation Pending") return null;
-  return `/enquiries/${q.enquiryId}#next-action`;
+  return jobId ? `/shipments/${jobId}#next-action` : `/enquiries/${q.enquiryId}#next-action`;
 }
+
+/** Change Quotation Status on the Enquiry screen: up to the client's confirmation, which hands over to the job */
+const ENQUIRY_QUOTE_STATUSES: { status: QuotationStatus; label: string }[] = [
+  { status: "Draft", label: "Draft" },
+  { status: "Quote Confirmation Pending", label: "Quote Confirmation Pending" },
+  { status: "Waiting for Shipment Date", label: "Confirmed by the client (creates the job)" },
+  { status: "Cancelled", label: "Cancelled" },
+  { status: "Lost", label: "Lost" },
+];
 
 /** FRD XVI / XVIII: Quotation Actions (update status, send reminder) */
 export function QuotationActionsModal({ q, onClose }: { q: Quotation; onClose: () => void }) {
+  const router = useRouter();
   const { actions } = useStore();
   const { enquiry } = useLookups();
   // Once a job exists the job owns the status
@@ -319,8 +328,10 @@ export function QuotationActionsModal({ q, onClose }: { q: Quotation; onClose: (
             <Button
               disabled={status === q.status || hasJob}
               onClick={() => {
-                actions.setQuotationStatus(q.id, status);
+                const job = actions.setQuotationStatus(q.id, status);
                 onClose();
+                // Confirmed: the shipment continues on the new job
+                if (job) router.push(`/shipments/${job.id}`);
               }}
             >
               Update Status
@@ -332,10 +343,21 @@ export function QuotationActionsModal({ q, onClose }: { q: Quotation; onClose: (
       <div className="mb-3 flex items-center gap-2 text-sm">
         <b>{q.ref}</b> · <StatusBadge status={q.status} />
       </div>
-      <Field label="Update Status" hint={hasJob ? "This quotation has a job, so its status follows the job. Change the status on the job instead." : undefined}>
+      <Field
+        label="Update Status"
+        hint={
+          hasJob
+            ? "The client confirmed this quotation and the shipment continues on its job. Change the status on the job instead."
+            : status === "Waiting for Shipment Date" && status !== q.status
+              ? "Creates the job: the shipment date, booking, AWB and documents follow on the Job screen."
+              : undefined
+        }
+      >
         <Select value={status} disabled={hasJob} onChange={(e) => setStatus(e.target.value as QuotationStatus)}>
-          {QUOTATION_STATUSES.map((s) => (
-            <option key={s}>{s}</option>
+          {(hasJob ? QUOTATION_STATUSES.map((s) => ({ status: s, label: s })) : ENQUIRY_QUOTE_STATUSES).map((o) => (
+            <option key={o.status} value={o.status}>
+              {o.label}
+            </option>
           ))}
         </Select>
       </Field>

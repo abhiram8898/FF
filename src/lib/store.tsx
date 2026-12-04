@@ -59,6 +59,16 @@ export function migrate(s: State): State {
   // The single "Invoice Details" text on an AWB became Invoice Number + Invoice Date
   if (s.awbs.some((a) => a.invoiceNo === undefined)) s = { ...s, awbs: s.awbs.map((a) => (a.invoiceNo === undefined ? { ...a, invoiceNo: a.invoiceDetails, invoiceDate: "" } : a)) };
   if (!Array.isArray(s.versions)) s = { ...s, versions: [] };
+  // The enquiry ends at the client's confirmation; from there the job carries the shipment. Confirmed
+  // enquiries saved before that change get their job, at the stage they had reached.
+  for (const e of s.enquiries) {
+    if (e.jobId || !(PRE_AWB_STATUSES as readonly string[]).includes(e.status)) continue;
+    const q = s.quotations.find((x) => x.id === e.quotationId);
+    if (!q) continue;
+    const data = jobDraft(s, e, q);
+    const job: Job = { ...data, status: e.status as JobStatus, id: uid(), ref: nextJobRef(s, data), createdAt: new Date().toISOString(), statusAt: e.statusAt };
+    s = { ...s, jobs: [job, ...s.jobs], enquiries: s.enquiries.map((x) => (x.id === e.id ? { ...x, jobId: job.id } : x)), counters: { ...s.counters, job: s.counters.job + 1 } };
+  }
   // IATA Code on a job used to be the airline's code; it is now the agent IATA code of the branch (item 11)
   const branchIata = (name: string) => s.settings.branches.find((b) => b.name === name)?.iataCode || s.settings.company.iataCode || "";
   const airlineCode = (j: Job) => !/\d/.test(j.iataCode) && j.iataCode.trim().length <= 3;
@@ -227,6 +237,9 @@ export function nextCreditNoteNo(s: State, data: { customerId: string; branch: s
     if (!s.bills.some((b) => b.no === no)) return { no, seq };
   }
 }
+
+/** Job stages before the AWB: the client confirmed the quotation; shipment date and airline booking follow on the job */
+export const PRE_AWB_STATUSES: readonly JobStatus[] = ["Waiting for Shipment Date", "Booking in Progress", "Booking Confirmed"];
 
 /** The quotation's "Cargo Dimension": packages, gross weight and the dimension rows */
 export const cargoText = (e: Pick<Enquiry, "packages" | "grossWeight" | "length" | "width" | "height" | "dimensions">) => {
@@ -444,7 +457,7 @@ function useStoreState() {
     } catch {
       /* ignore corrupt storage */
     }
-    ref.current = loaded ? migrate(loaded) : createSeed();
+    ref.current = migrate(loaded ?? createSeed());
     setState(ref.current);
   }, []);
 
@@ -651,6 +664,24 @@ function useStoreState() {
       return s;
     };
 
+    /**
+     * The client confirmed the quotation: the shipment moves to its job (the enquiry stops at confirmation).
+     * Creates the job from the quotation, at Waiting for Shipment Date, unless it has one already.
+     */
+    const withJobFromQuotation = (s: State, enquiryId: string): { s: State; job?: Job } => {
+      const enq = s.enquiries.find((e) => e.id === enquiryId);
+      const existing = s.jobs.find((j) => j.id === enq?.jobId);
+      if (existing || !enq) return { s, job: existing };
+      const q = s.quotations.find((x) => x.id === enq.quotationId);
+      if (!q) return { s };
+      const data = jobDraft(s, enq, q);
+      const job: Job = { ...data, status: "Waiting for Shipment Date", id: uid(), ref: nextJobRef(s, data), createdAt: now(), statusAt: now() };
+      s = patchEnquiry({ ...s, jobs: [job, ...s.jobs], counters: { ...s.counters, job: s.counters.job + 1 } }, enquiryId, { jobId: job.id });
+      s = withAlert(s, "shipmentDate", `${q.ref} confirmed by the client. Job ${job.ref} created: follow up for the shipment date.`, { enquiryId, jobId: job.id, branch: job.branch });
+      toast(`Job ${job.ref} created`);
+      return { s, job };
+    };
+
     const nextCustomer = (data: CustomerInput, id?: string, prev?: Customer): Customer => ({
       ...data,
       id: id ?? uid(),
@@ -779,8 +810,11 @@ function useStoreState() {
         const enq = s.enquiries.find((e) => e.id === enquiryId);
         // Job stages belong to the job: change them there so the job, AWB and billing stay in step.
         // Earlier (pre-job) statuses only change the enquiry; the job keeps its own stage.
-        const isJobStage = (JOB_STATUSES as readonly string[]).includes(status);
-        s = enq?.jobId && s.jobs.some((j) => j.id === enq.jobId) && isJobStage ? withJobStatus(s, enq.jobId, status as JobStatus) : setStatus(s, enquiryId, status);
+        const isJobStage = (JOB_STATUSES as readonly string[]).includes(status) && status !== "Cancelled";
+        // A job stage means the quotation is confirmed: the job is created if there isn't one yet
+        const job = isJobStage ? withJobFromQuotation(s, enquiryId) : { s, job: s.jobs.find((j) => j.id === enq?.jobId) };
+        s = job.s;
+        s = job.job && (isJobStage || status === "Cancelled") ? withJobStatus(s, job.job.id, status as JobStatus) : setStatus(s, enquiryId, status);
         commit(s);
         toast(`Status changed to ${status}`);
       },
@@ -1003,32 +1037,49 @@ function useStoreState() {
         toast("Reminder sent to customer");
       },
 
-      /** Once a job exists, the job owns the status: the quotation can no longer move the enquiry around */
-      setQuotationStatus(id: string, status: QuotationStatus) {
+      /**
+       * Change Quotation Status (Enquiry screen). Confirmed by the client ("Waiting for Shipment Date") creates the
+       * job, where the shipment date, booking, AWB and documents follow; returns it. Once a job exists the job owns
+       * the status.
+       */
+      setQuotationStatus(id: string, status: QuotationStatus): Job | undefined {
         let s = get();
         const q = s.quotations.find((x) => x.id === id);
         if (!q) return;
-        if (s.enquiries.find((e) => e.id === q.enquiryId)?.jobId) return toast(`${q.ref} already has a job. Change the job's status instead.`);
-        s = status === "Draft" ? patchQuotation(s, id, { status, statusAt: now() }) : setStatus(s, q.enquiryId, status);
-        if (status === "Waiting for Shipment Date") {
-          const enq = s.enquiries.find((e) => e.id === q.enquiryId);
-          s = withAlert(s, "shipmentDate", `${q.ref} confirmed by the client. Follow up for the shipment date.`, { enquiryId: q.enquiryId, branch: enq?.branch });
+        if (s.enquiries.find((e) => e.id === q.enquiryId)?.jobId) {
+          toast(`${q.ref} already has a job. Change the job's status instead.`);
+          return;
         }
+        let job: Job | undefined;
+        if ((PRE_AWB_STATUSES as readonly string[]).includes(status)) {
+          ({ s, job } = withJobFromQuotation(s, q.enquiryId));
+          if (job) s = withJobStatus(s, job.id, status as JobStatus);
+        } else s = status === "Draft" ? patchQuotation(s, id, { status, statusAt: now() }) : setStatus(s, q.enquiryId, status);
         commit(s);
         toast(`${q.ref} → ${status}`);
+        return job;
       },
 
+      /** Job screen: the client's shipment date. The job moves to Booking in Progress (the enquiry mirrors it). */
       confirmShipmentDate(enquiryId: string, shipmentDate: string) {
-        let s = setStatus(patchEnquiry(get(), enquiryId, { shipmentDate }), enquiryId, "Booking in Progress");
+        let s = patchEnquiry(get(), enquiryId, { shipmentDate });
         const enq = s.enquiries.find((e) => e.id === enquiryId)!;
+        const job = s.jobs.find((j) => j.id === enq.jobId);
+        if (job) s = withJobStatus(patchJob(s, job.id, { flightDate: job.flightDate || shipmentDate, month: job.month || shipmentDate }), job.id, "Booking in Progress");
+        else s = setStatus(s, enquiryId, "Booking in Progress");
         s = withAlert(s, "booking", `${enq.ref}: book with the airline for ${shipmentDate}`, { enquiryId, branch: enq.branch });
         commit(s);
         toast("Shipment date confirmed. Booking in progress");
       },
 
+      /** Job screen: the airline booking. The job takes the booking reference and flight, then Booking Confirmed. */
       confirmBooking(enquiryId: string, booking: Omit<Booking, "confirmedAt">) {
         let s = patchEnquiry(get(), enquiryId, { booking: { ...booking, confirmedAt: now() } });
-        s = setStatus(s, enquiryId, "Booking Confirmed");
+        const job = s.jobs.find((j) => j.id === s.enquiries.find((e) => e.id === enquiryId)?.jobId);
+        if (job) {
+          s = patchJob(s, job.id, { bookingRef: booking.ref, flightNo: booking.flightNo, flightDate: booking.flightDate, month: booking.flightDate, bookingInfo: job.bookingInfo || `Booking ref ${booking.ref}` });
+          s = withJobStatus(s, job.id, "Booking Confirmed");
+        } else s = setStatus(s, enquiryId, "Booking Confirmed");
         if (s.settings.alerts.notifyOnBooking) {
           s = withNotification(s, enquiryId, `Booking confirmed on ${booking.flightNo} (${booking.flightDate}). Booking ref ${booking.ref}.`);
         }
@@ -1077,7 +1128,8 @@ function useStoreState() {
         const enq = s.enquiries.find((e) => e.id === job.enquiryId);
         if (enq?.jobId === id) {
           s = patchEnquiry(s, enq.id, { jobId: undefined });
-          if ((JOB_STATUSES as readonly string[]).includes(enq.status) && enq.status !== "Cancelled") s = setStatus(s, enq.id, "Booking Confirmed");
+          // The job came with the client's confirmation, so the enquiry goes back to waiting for it
+          if ((JOB_STATUSES as readonly string[]).includes(enq.status) && enq.status !== "Cancelled") s = setStatus(s, enq.id, "Quote Confirmation Pending");
         }
         if (job.reservationId) s = patchReservation(s, job.reservationId, { jobId: undefined }, "Job deleted", job.ref);
         commit(s);
@@ -1209,6 +1261,8 @@ function useStoreState() {
         const first = saved[0];
         if (first) s = patchJob(s, jobId, { awbNo: first.mawbNo, ...(first.legs[0]?.flightNo && { flightNo: first.legs[0].flightNo, flightDate: first.legs[0].flightDate }) });
         // Item 7: the AWB's pieces, weights and commodity are copied back to the enquiry, quotation and job
+        // Booking confirmed → the AWB is in progress once it is first saved
+        if (job?.status === "Booking Confirmed") s = withJobStatus(s, jobId, "AWB In Progress");
         const cargo = awbCargo(s.awbs.filter((a) => a.jobId === jobId && a.status !== "Cancelled"));
         if (cargo && job) s = withCargo(s, { jobId, enquiryId: job.enquiryId }, cargo, "AWB", "AWB");
         commit(s);
@@ -1248,7 +1302,7 @@ function useStoreState() {
           return false;
         }
         s = patchAwb(s, id, { status, statusAt: now() });
-        if (job && status === "AWB Executed" && job.status === "AWB In Progress") {
+        if (job && status === "AWB Executed" && (job.status === "AWB In Progress" || job.status === "Booking Confirmed")) {
           s = withJobStatus(s, job.id, "AWB Executed, Pending Documents");
           if (s.settings.alerts.notifyOnAwb && job.enquiryId) {
             s = withNotification(s, job.enquiryId, `${a.type} AWB ${a.type === "House" ? a.hawbNo : a.mawbNo} issued for your shipment.`, "Email");
@@ -1282,7 +1336,7 @@ function useStoreState() {
           return false;
         }
         for (const a of pending) s = patchAwb(s, a.id, { status: "AWB Executed", statusAt: now() });
-        if (job.status === "AWB In Progress") {
+        if (job.status === "AWB In Progress" || job.status === "Booking Confirmed") {
           s = withJobStatus(s, job.id, "AWB Executed, Pending Documents");
           if (s.settings.alerts.notifyOnAwb && job.enquiryId) {
             s = withNotification(s, job.enquiryId, `${pending.length > 1 ? `${pending.length} AWBs` : `${pending[0].type} AWB ${awbNumber(pending[0])}`} issued for your shipment.`, "Email");

@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { CalendarPlus, Copy } from "lucide-react";
+import { CalendarPlus, Copy, Pencil } from "lucide-react";
 import { useLookups, useStore } from "@/lib/store";
 import type { Job } from "@/lib/types";
 import { AWB_TONE, fmtDate, fmtDateTime, omit } from "@/lib/utils";
@@ -13,7 +13,8 @@ import { JobNextAction, docsLineStatus } from "@/components/jobflow";
 import { awbLabel } from "@/components/awb";
 import { DocumentsPanel, TrackingPanel } from "@/components/shipmentdocs";
 import { VersionsButton } from "@/components/versions";
-import { WorkflowStepper, stageLinks } from "@/components/workflow";
+import { JobTracker } from "@/components/workflow";
+import { BookingEditModal } from "@/components/bookingflow";
 
 function ShipmentPageInner() {
   const { id } = useParams<{ id: string }>();
@@ -27,7 +28,7 @@ function ShipmentPageInner() {
       </Empty>
     );
   }
-  return <ShipmentView key={j.id} job={j} openAwb={open === "awb"} />;
+  return <ShipmentView key={j.id} job={j} openAwb={open === "awb"} openBooking={open === "booking"} />;
 }
 
 export default function ShipmentPage() {
@@ -38,7 +39,7 @@ export default function ShipmentPage() {
   );
 }
 
-function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
+function ShipmentView({ job, openAwb, openBooking }: { job: Job; openAwb: boolean; openBooking: boolean }) {
   const router = useRouter();
   const { state, actions } = useStore();
   const { enquiry, quotation, reservation, awbsOf } = useLookups();
@@ -48,6 +49,8 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
   const awbs = awbsOf(job.id);
   const awb = awbs[0];
   const bills = state.bills.filter((b) => b.jobId === job.id);
+  // Shipment date and booking (kept on the enquiry) are edited from the job; the tracker's steps open it
+  const [editingBooking, setEditingBooking] = useState(openBooking && !!(enq?.shipmentDate || enq?.booking));
   // Everything except identity and the documents workflow is edited in the form
   const editable = omit(job, ["id", "ref", "createdAt", "statusAt", "uploadCompletedAt", "merged", "dispatchedAt", "tracking"]);
 
@@ -106,11 +109,9 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
       />
 
       {/* Item 1: the same workflow tracker as the enquiry, with links back to each stage (item 2) */}
-      {enq && (
-        <Card className="mb-3" bodyClassName="px-2 py-3">
-          <WorkflowStepper status={enq.status} links={stageLinks(state, enq)} />
-        </Card>
-      )}
+      <Card className="mb-3" bodyClassName="px-2 py-3">
+        <JobTracker job={job} />
+      </Card>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-3">
@@ -123,6 +124,27 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
           <BookingJobForm key={JSON.stringify(editable)} initial={editable} jobRef={job.ref} draftKey={`job:${job.id}`} submitLabel="Save changes" requireChanges onSubmit={(data) => actions.updateJob(job.id, data)} />
         </div>
         <aside className="min-w-0 space-y-3">
+          {enq && (enq.shipmentDate || enq.booking) && (
+            <Card
+              title="Shipment date & booking"
+              actions={
+                <Button size="sm" variant="secondary" onClick={() => setEditingBooking(true)}>
+                  <Pencil size={13} aria-hidden /> Edit
+                </Button>
+              }
+            >
+              <KeyValue
+                compact
+                cols={2}
+                items={[
+                  ["Shipment Date", enq.shipmentDate ? fmtDate(enq.shipmentDate) : ""],
+                  ["Booking Ref", enq.booking?.ref ?? ""],
+                  ["Flight", enq.booking ? `${enq.booking.flightNo} · ${fmtDate(enq.booking.flightDate)}` : ""],
+                  ["Confirmed", enq.booking ? fmtDateTime(enq.booking.confirmedAt) : ""],
+                ]}
+              />
+            </Card>
+          )}
           <Card title={awbs.length > 1 ? `Airway Bills (${awbs.length})` : "Airway Bill"}>
             {awb ? (
               <div className="space-y-2 text-sm">
@@ -182,6 +204,7 @@ function ShipmentView({ job, openAwb }: { job: Job; openAwb: boolean }) {
           )}
         </aside>
       </div>
+      {editingBooking && enq && <BookingEditModal enq={enq} onClose={() => setEditingBooking(false)} />}
     </>
   );
 }

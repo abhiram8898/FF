@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { BellRing, ExternalLink, Mail, MessageCircle, PenLine, Pencil, RefreshCw, Scale, Send } from "lucide-react";
+import { BellRing, Mail, MessageCircle, PenLine, Pencil, RefreshCw, Scale, Send } from "lucide-react";
 import { useLookups, useStore } from "@/lib/store";
 import type { Channel, Enquiry } from "@/lib/types";
 import { JOB_STAGE_STATUSES, estimatedTotal, fmtDate, fmtDateTime, fmtDims, laps, money, quoteTotals, ratesForRoute, rateForWeight, volumeCbm } from "@/lib/utils";
@@ -19,18 +19,15 @@ import {
   Modal,
   PageHeader,
   Select,
-  revealMissing,
   StatusBadge,
   Table,
   Textarea,
   linkCls,
 } from "@/components/ui";
-import { ChangeStatusModal, ForwardFlow, GetRatesModal, ManualRateModal, ReminderFlow, RouteInsights, WorkflowStepper, stageLinks } from "@/components/workflow";
-import { JobNextAction } from "@/components/jobflow";
-import { DocumentsPanel, TrackingPanel } from "@/components/shipmentdocs";
+import { ChangeStatusModal, ForwardFlow, GetRatesModal, ManualRateModal, ReminderFlow, RouteInsights, EnquiryTracker } from "@/components/workflow";
 import { VersionsButton } from "@/components/versions";
 
-type Dialog = { kind: "rates" | "forward" | "request" | "manual" | "status" | "notify" | "booking" } | { kind: "reminder"; airlineIds: string[] } | null;
+type Dialog = { kind: "rates" | "forward" | "request" | "manual" | "status" | "notify" } | { kind: "reminder"; airlineIds: string[] } | null;
 
 function EnquiryPageInner() {
   const { id } = useParams<{ id: string }>();
@@ -46,7 +43,7 @@ function EnquiryPageInner() {
   }
   const open = params.get("open");
   // Links from the workflow tracker and other screens open a dialog straight away
-  return <EnquiryWorkspace key={enq.id} enq={enq} initialDialog={open === "rates" || open === "forward" || open === "request" || open === "booking" ? { kind: open } : null} />;
+  return <EnquiryWorkspace key={enq.id} enq={enq} initialDialog={open === "rates" || open === "forward" || open === "request" ? { kind: open } : null} />;
 }
 
 export default function EnquiryPage() {
@@ -114,7 +111,7 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
       />
 
       <Card className="mb-3" bodyClassName="px-2 py-3">
-        <WorkflowStepper status={enq.status} links={stageLinks(state, enq)} />
+        <EnquiryTracker enq={enq} />
       </Card>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -205,20 +202,11 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
             </div>
           </Card>
 
-          {/* Item 15: documents can be uploaded, viewed and sent from the booking on, before the AWB */}
-          {enq.status !== "Booking in Progress" && (enq.shipmentDate || job || !!enq.documents?.length) && <DocumentsPanel enq={enq} job={job} />}
-
           {(qt || enq.booking || enq.shipmentDate) && (
             <Card
               title={<span id="shipment-record">Shipment Record</span>}
               className="scroll-mt-3"
-              actions={
-                (enq.shipmentDate || enq.booking) && (
-                  <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "booking" })}>
-                    <Pencil size={13} aria-hidden /> Edit date / booking
-                  </Button>
-                )
-              }
+              actions={job && <span className="text-xs text-slate-500">Shipment date, booking, documents and tracking are on the job</span>}
             >
               <KeyValue
                 cols={4}
@@ -235,8 +223,6 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
             </Card>
           )}
 
-          {/* Item 16: Shipment Tracking, the step after Complete */}
-          {job && (["Booking Completed", "Departed", "Cargo In Transit"].includes(job.status) || !!job.tracking?.length) && <TrackingPanel job={job} />}
         </div>
 
         <aside className="min-w-0 space-y-3">
@@ -285,7 +271,6 @@ function EnquiryWorkspace({ enq, initialDialog }: { enq: Enquiry; initialDialog:
       {dialog?.kind === "reminder" && <ReminderFlow enq={enq} airlineIds={dialog.airlineIds} onClose={close} />}
       {dialog?.kind === "status" && <ChangeStatusModal enq={enq} onClose={close} />}
       {dialog?.kind === "notify" && <NotifyModal enq={enq} onClose={close} />}
-      {dialog?.kind === "booking" && (enq.shipmentDate || enq.booking ? <BookingEditModal enq={enq} onClose={close} /> : null)}
     </>
   );
 }
@@ -345,7 +330,6 @@ function NextAction({ enq, openDialog }: { enq: Enquiry; openDialog: (d: Dialog)
   const qt = quotation(enq.quotationId);
   const j = job(enq.jobId);
   const rates = ratesForRoute(state.rates, enq.pol, enq.pod, enq.id);
-  const carrier = airline(qt?.airlineId);
   const ratePhase = ["New Enquiry", "Rate Requested", "Rate Received"].includes(enq.status);
   const closed = enq.status === "Cancelled" || enq.status === "Lost";
   // Rates gathered for this enquiry: airline replies and ones added by hand
@@ -462,12 +446,21 @@ function NextAction({ enq, openDialog }: { enq: Enquiry; openDialog: (d: Dialog)
       </>
     );
   } else if (missingJob) {
+    // A status set by hand past the confirmation, without its job: create it now
     body = row(
-      "The status says a job exists, but none was created. Convert the quotation to a job now.",
-      <LinkButton href={`/shipments/new?quotation=${qt?.id}`}>Convert to Job</LinkButton>,
+      <>
+        The quotation is confirmed (<b>{enq.status}</b>), so the shipment continues on a job, but none exists yet.
+      </>,
+      <Button onClick={() => actions.changeStatus(enq.id, enq.status)}>Create the job</Button>,
     );
   } else if (j && JOB_STAGE_STATUSES.includes(enq.status)) {
-    body = <JobNextAction job={j} />;
+    // The Enquiry screen ends at the client's confirmation; everything after happens on the job
+    body = row(
+      <>
+        Quotation <b>{qt?.ref}</b> is confirmed. The shipment continues on job <b className="font-mono">{j.ref}</b> (<b>{j.status}</b>): shipment date, booking, AWB, documents and pre-alert.
+      </>,
+      <LinkButton href={`/shipments/${j.id}#next-action`}>Open the job</LinkButton>,
+    );
   } else {
     switch (enq.status) {
       case "Quote Confirmation Pending":
@@ -479,35 +472,6 @@ function NextAction({ enq, openDialog }: { enq: Enquiry; openDialog: (d: Dialog)
           <LinkButton href={`/quotations/${qt?.id}`}>Open quotation</LinkButton>,
         );
         break;
-      case "Waiting for Shipment Date":
-        body = <ShipmentDateForm enq={enq} />;
-        break;
-      case "Booking in Progress":
-        body = (
-          <>
-            <BookingForm enq={enq} portalUrl={carrier?.portalUrl} carrierName={carrier?.name} carrierCode={carrier?.code} />
-            <div className="mt-3 border-t border-slate-100 pt-3">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Documents</h3>
-              <DocumentsPanel enq={enq} bare />
-            </div>
-          </>
-        );
-        break;
-      case "Booking Confirmed":
-        body = j
-          ? row(
-              <>
-                Booking <b>{enq.booking?.ref}</b> is confirmed and job <b className="font-mono">{j.ref}</b> exists.
-              </>,
-              <LinkButton href={`/shipments/${j.id}`}>Open job</LinkButton>,
-            )
-          : row(
-              <>
-                Booking <b>{enq.booking?.ref}</b> is confirmed with the airline ({enq.booking?.flightNo} · {fmtDate(enq.booking?.flightDate)}). Next action: <b>Convert to Job</b>.
-              </>,
-              <LinkButton href={`/shipments/new?quotation=${qt?.id}`}>Convert to Job</LinkButton>,
-            );
-        break;
       default:
         body = row(<>Status: {enq.status}.</>, null);
     }
@@ -515,7 +479,7 @@ function NextAction({ enq, openDialog }: { enq: Enquiry; openDialog: (d: Dialog)
 
   return (
     <Card title={<span id="next-action">Next action</span>} className="scroll-mt-3 border-brand-200 ring-1 ring-brand-100">
-      {j && !JOB_STAGE_STATUSES.includes(enq.status) && enq.status !== "Booking Confirmed" && (
+      {j && !JOB_STAGE_STATUSES.includes(enq.status) && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
           <span>
             Booking/Job <b className="font-mono">{j.ref}</b> is already in the booking register.
@@ -527,131 +491,6 @@ function NextAction({ enq, openDialog }: { enq: Enquiry; openDialog: (d: Dialog)
       )}
       {body}
     </Card>
-  );
-}
-
-function ShipmentDateForm({ enq }: { enq: Enquiry }) {
-  const { actions } = useStore();
-  const [date, setDate] = useState(enq.requestedDate || "");
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        actions.confirmShipmentDate(enq.id, date);
-      }}
-    >
-      <p className="mb-3 text-sm text-slate-700">
-        The client confirmed the rate. <b>Follow up for the shipment date</b> and enter it once confirmed. The status then moves to <i>Booking in Progress</i>.
-      </p>
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Confirmed shipment date">
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-        </Field>
-        <Button type="submit">Confirm shipment date</Button>
-      </div>
-    </form>
-  );
-}
-
-function BookingForm({ enq, portalUrl, carrierName, carrierCode }: { enq: Enquiry; portalUrl?: string; carrierName?: string; carrierCode?: string }) {
-  const { actions } = useStore();
-  const [b, setB] = useState({ ref: "", flightNo: carrierCode ? `${carrierCode} ` : "", flightDate: enq.shipmentDate ?? "" });
-  const extLink = "inline-flex items-center gap-1.5 text-xs font-medium text-brand-700 hover:underline";
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        actions.confirmBooking(enq.id, b);
-      }}
-    >
-      <p className="mb-2 text-sm text-slate-700">
-        Book the shipment{carrierName && <> with <b>{carrierName}</b></>} in the airline portal{enq.shipmentDate && <> for {fmtDate(enq.shipmentDate)}</>}, then record the
-        confirmation below.
-      </p>
-      <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1">
-        {portalUrl && (
-          <a href={portalUrl} target="_blank" rel="noopener noreferrer" className={extLink}>
-            <ExternalLink size={13} aria-hidden /> {carrierName} booking portal
-          </a>
-        )}
-        <a href={`https://www.flightradar24.com/data/airports/${enq.pol.toLowerCase()}/routes`} target="_blank" rel="noopener noreferrer" className={extLink}>
-          <ExternalLink size={13} aria-hidden /> Flight routings (Flightradar24)
-        </a>
-        <a href={`https://www.skyscanner.co.in/transport/flights/${enq.pol.toLowerCase()}/${enq.pod.toLowerCase()}/`} target="_blank" rel="noopener noreferrer" className={extLink}>
-          <ExternalLink size={13} aria-hidden /> Flights {enq.pol} → {enq.pod} (Skyscanner)
-        </a>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <Field label="Booking reference">
-          <Input value={b.ref} onChange={(e) => setB({ ...b, ref: e.target.value })} required />
-        </Field>
-        <Field label="Flight no.">
-          <Input value={b.flightNo} onChange={(e) => setB({ ...b, flightNo: e.target.value })} required />
-        </Field>
-        <Field label="Flight date">
-          <Input type="date" value={b.flightDate} onChange={(e) => setB({ ...b, flightDate: e.target.value })} required />
-        </Field>
-        <div className="flex items-end">
-          <Button type="submit" className="w-full">
-            Booking Confirmed
-          </Button>
-        </div>
-      </div>
-      <p className="mt-2 text-xs text-slate-500">The client is notified on WhatsApp. Next action: Convert to Job.</p>
-    </form>
-  );
-}
-
-/** Item 2: the confirmed shipment date and the airline booking stay editable; the job's flight follows */
-function BookingEditModal({ enq, onClose }: { enq: Enquiry; onClose: () => void }) {
-  const { actions } = useStore();
-  const [date, setDate] = useState(enq.shipmentDate ?? "");
-  const [b, setB] = useState({ ref: enq.booking?.ref ?? "", flightNo: enq.booking?.flightNo ?? "", flightDate: enq.booking?.flightDate ?? "" });
-  const changed = date !== (enq.shipmentDate ?? "") || (enq.booking && (b.ref !== enq.booking.ref || b.flightNo !== enq.booking.flightNo || b.flightDate !== enq.booking.flightDate));
-  const formRef = useRef<HTMLFormElement>(null);
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`Shipment date & booking · ${enq.ref}`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!changed}
-            onClick={() => {
-              if (!revealMissing(formRef.current)) return;
-              actions.updateBooking(enq.id, { shipmentDate: date, ...(enq.booking && { booking: b }) });
-              onClose();
-            }}
-          >
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form ref={formRef} className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => e.preventDefault()}>
-        <Field label="Shipment Date *">
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
-        </Field>
-        {enq.booking && (
-          <>
-            <Field label="Booking reference *">
-              <Input value={b.ref} onChange={(e) => setB({ ...b, ref: e.target.value })} required />
-            </Field>
-            <Field label="Flight no. *">
-              <Input value={b.flightNo} onChange={(e) => setB({ ...b, flightNo: e.target.value })} required />
-            </Field>
-            <Field label="Flight date *">
-              <Input type="date" value={b.flightDate} onChange={(e) => setB({ ...b, flightDate: e.target.value })} required />
-            </Field>
-          </>
-        )}
-        <p className="text-xs text-slate-500 sm:col-span-2">{enq.jobId ? "The job's booking reference and flight are updated too. " : ""}The change is kept as a version of the enquiry.</p>
-      </form>
-    </Modal>
   );
 }
 

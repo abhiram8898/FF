@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { AlertCircle, Check, CheckCircle2, History, Plane, Plus, Trash2, XCircle } from "lucide-react";
 import { type RateInput, useLookups, useStore } from "@/lib/store";
-import { ENQUIRY_STATUSES, type AirlineRate, type Enquiry, type EnquiryStatus, type MailDraft, type State } from "@/lib/types";
-import { STEPS, addDays, airlinesForRoute, cn, currentStep, estimatedTotal, fmtDate, fmtDims, isRateValid, lowestPerKg, money, previousShipments, rateForWeight, ratesForRoute, today, uid, volumeCbm, airlineEmailFor } from "@/lib/utils";
+import { ENQUIRY_STATUSES, type AirlineRate, type Enquiry, type EnquiryStatus, type Job, type MailDraft, type State } from "@/lib/types";
+import { ENQUIRY_STEPS, JOB_STEPS, addDays, airlinesForRoute, cn, enquiryStep, estimatedTotal, jobStep, fmtDate, fmtDims, isRateValid, lowestPerKg, money, previousShipments, rateForWeight, ratesForRoute, today, uid, volumeCbm, airlineEmailFor } from "@/lib/utils";
 import { ComposeEmail } from "./ComposeEmail";
 import { Badge, Button, Empty, Field, Fog, Input, KeyValue, Modal, Select, StatusBadge, Table } from "./ui";
 
@@ -29,48 +29,47 @@ export function RouteCell({ pol, pod, route }: { pol?: string; pod?: string; rou
   );
 }
 
-/**
- * Where each step of the tracker opens for a saved enquiry (item 2: jump back to an earlier stage to view or
- * edit it). Steps that haven't happened yet, or have nothing to open, have no link.
- */
-export function stageLinks(s: State, enq: Enquiry): Partial<Record<number, string>> {
+/** Where each enquiry step opens (item 2: jump back to a stage to view or edit it) */
+export function enquiryLinks(s: State, enq: Enquiry): Partial<Record<number, string>> {
   const q = s.quotations.find((x) => x.id === enq.quotationId);
-  const job = s.jobs.find((j) => j.id === enq.jobId);
   return {
     0: `/enquiries/${enq.id}/edit`,
     1: `/enquiries/${enq.id}?open=rates`,
     ...(q && { 2: `/quotations/${q.id}`, 3: `/quotations/${q.id}?open=actions` }),
-    4: `/enquiries/${enq.id}?open=booking#shipment-record`,
-    5: `/enquiries/${enq.id}?open=booking#shipment-record`,
-    ...(job && {
-      6: `/shipments/${job.id}`,
-      7: `/shipments/${job.id}?open=awb`,
-      8: `/documents?job=${job.id}`,
-      9: `/shipments/${job.id}#next-action`,
-      10: `/shipments/${job.id}#next-action`,
-      11: `/shipments/${job.id}`,
-      12: `/enquiries/${enq.id}#tracking`,
-    }),
+  };
+}
+
+/** Where each job step opens */
+export function jobLinks(job: Job): Partial<Record<number, string>> {
+  const at = `/shipments/${job.id}`;
+  return {
+    0: at,
+    1: `${at}?open=booking`,
+    2: `${at}?open=booking`,
+    3: `${at}?open=awb`,
+    4: `/documents?job=${job.id}`,
+    5: `${at}#next-action`,
+    6: `${at}#next-action`,
+    7: at,
+    8: `${at}#tracking`,
   };
 }
 
 /**
- * The task workflow tracker (items 1 & 2): shown from Add Enquiry through Shipment Tracking. Steps done or in
- * progress are links to their screen when `links` is given. `active` overrides the step worked out from the
- * status (Add Enquiry: step 1).
+ * A workflow tracker (items 1 & 2): the steps, with those done or in progress linking to their screen.
+ * `active` is the step in progress (-1: cancelled, lost or on hold).
  */
-export function WorkflowStepper({ status, active: activeAt, links }: { status: EnquiryStatus; active?: number; links?: Partial<Record<number, string>> }) {
-  const active = activeAt ?? currentStep(status);
+export function WorkflowStepper({ steps, active, links, status }: { steps: readonly string[]; active: number; links?: Partial<Record<number, string>>; status?: string }) {
   if (active < 0) {
     return (
       <div className="flex items-center gap-2 text-sm text-red-600">
-        <XCircle size={16} /> This enquiry is {status === "On Hold" ? "on hold" : <>marked <b>{status}</b></>}. {status === "On Hold" ? "Resume it from the next action." : "Use Change Status to reopen it."}
+        <XCircle size={16} /> This {steps[0] === "Job" ? "job" : "enquiry"} is {status === "On Hold" ? "on hold" : <>marked <b>{status}</b></>}. {status === "On Hold" ? "Resume it from the next action." : "Use Change Status to reopen it."}
       </div>
     );
   }
   return (
     <ol className="flex overflow-x-auto pb-1" aria-label="Workflow progress">
-      {STEPS.map((label, i) => {
+      {steps.map((label, i) => {
         const done = i < active;
         const current = i === active;
         const href = (done || current) && links?.[i];
@@ -89,7 +88,7 @@ export function WorkflowStepper({ status, active: activeAt, links }: { status: E
               >
                 {done ? <Check size={14} /> : i + 1}
               </div>
-              <div className={cn("h-0.5 flex-1", i === STEPS.length - 1 ? "invisible" : done ? "bg-brand-500" : "bg-slate-200")} />
+              <div className={cn("h-0.5 flex-1", i === steps.length - 1 ? "invisible" : done ? "bg-brand-500" : "bg-slate-200")} />
             </div>
             <span className={cn("mt-1.5 px-1 text-xs leading-tight", current ? "font-semibold text-brand-700" : done ? "text-slate-700" : "text-slate-500", href && "group-hover:text-brand-700 group-hover:underline")}>
               {label}
@@ -109,6 +108,56 @@ export function WorkflowStepper({ status, active: activeAt, links }: { status: E
         );
       })}
     </ol>
+  );
+}
+
+/**
+ * The Enquiry screen's tracker: Enquiry → Airline Rates → Quotation → Client Confirmation. Once the quotation
+ * is confirmed the shipment continues on its job, linked from here. Without `enq`: Add Enquiry (step 1).
+ */
+export function EnquiryTracker({ enq }: { enq?: Enquiry }) {
+  const { state } = useStore();
+  const job = enq && state.jobs.find((j) => j.id === enq.jobId);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="min-w-0 flex-1">
+        <WorkflowStepper steps={ENQUIRY_STEPS} active={enq ? enquiryStep(enq.status) : 0} links={enq && enquiryLinks(state, enq)} status={enq?.status} />
+      </div>
+      {job && (
+        <Link
+          href={`/shipments/${job.id}`}
+          prefetch
+          className="flex shrink-0 flex-col items-start rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-900 ring-1 ring-emerald-200 hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-brand-500"
+        >
+          <span className="font-semibold">Continues on job →</span>
+          <span className="font-mono">{job.ref}</span>
+          <span className="text-emerald-700">{job.status}</span>
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** The Job screen's tracker: Job → Shipment Date → Booking → AWB → documents → pre-alert → Complete → Tracking */
+export function JobTracker({ job }: { job: Job }) {
+  const { state } = useStore();
+  const enq = state.enquiries.find((e) => e.id === job.enquiryId);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {enq && (
+        <Link
+          href={`/enquiries/${enq.id}`}
+          prefetch
+          className="flex shrink-0 flex-col items-start rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-brand-500"
+        >
+          <span className="font-semibold">← From enquiry</span>
+          <span className="font-mono">{enq.ref}</span>
+        </Link>
+      )}
+      <div className="min-w-0 flex-1">
+        <WorkflowStepper steps={JOB_STEPS} active={jobStep(job.status)} links={jobLinks(job)} status={job.status} />
+      </div>
+    </div>
   );
 }
 

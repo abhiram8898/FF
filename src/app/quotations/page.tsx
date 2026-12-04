@@ -222,8 +222,8 @@ export default function QuotationsPage() {
                           { label: "Edit", href: `/quotations/${x.id}` },
                           {
                             label: "Take Action",
-                            ...(takeActionHref(x)
-                              ? { href: takeActionHref(x)! }
+                            ...(takeActionHref(x, e?.jobId)
+                              ? { href: takeActionHref(x, e?.jobId)! }
                               : { onSelect: () => setActionsFor(x) }),
                           },
                           {

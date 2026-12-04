@@ -64,7 +64,8 @@ export function plannedShipments(s: State): Planned[] {
       key: `job:${j.id}`,
       source: "Job",
       ref: j.ref,
-      date: j.flightDate || j.date,
+      // Jobs start at the client's confirmation: before the booking the shipment / requested date places them
+      date: j.flightDate || enq?.shipmentDate || enq?.requestedDate || j.date,
       status: j.status,
       tone: STATUS_TONE[j.status] ?? "",
       customerId: j.customerId,

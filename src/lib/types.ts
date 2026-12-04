@@ -22,10 +22,14 @@ export interface ConnectionLeg {
 }
 
 /**
- * Operational stage of a Booking/Job, from job creation to departure.
- * The enquiry (or reservation) the job came from mirrors these.
+ * Operational stage of a Booking/Job, from job creation to departure. A job is created the moment the client
+ * confirms the quotation, so the shipment date and the airline booking are its first stages; a job from a
+ * reservation starts at AWB In Progress. The enquiry (or reservation) the job came from mirrors these.
  */
 export const JOB_STATUSES = [
+  "Waiting for Shipment Date",
+  "Booking in Progress",
+  "Booking Confirmed",
   "AWB In Progress",
   "AWB Executed, Pending Documents",
   "Documents Uploaded",
@@ -41,14 +45,12 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 /** Statuses a user picks by hand after the pre-alert is sent (FRD VIII.16) */
 export const JOB_FINAL_STATUSES = ["Departed", "Cargo In Transit", "On Hold", "Cancelled"] as const satisfies readonly JobStatus[];
 
+/** The enquiry's own stages end at the client's confirmation; after that it mirrors its job */
 export const ENQUIRY_STATUSES = [
   "New Enquiry",
   "Rate Requested",
   "Rate Received",
   "Quote Confirmation Pending",
-  "Waiting for Shipment Date",
-  "Booking in Progress",
-  "Booking Confirmed",
   ...JOB_STATUSES.filter((s) => s !== "Cancelled"),
   "Cancelled",
   "Lost",

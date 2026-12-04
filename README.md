@@ -1,7 +1,7 @@
 # Airsteam FF – Freight Forwarding (POC)
 
 Next.js 15 (App Router) + TypeScript + Tailwind v4 proof of concept implementing **Airsteam FF – FRD – POC, Phase 01 (v0.2)**:
-Reserved Shipments → Enquiry → Rates → Quotation → Shipment date → Booking → Job → AWB → Documents (upload, merge, pre-alert to the shipper) → Departed → Shipment Tracking → Proforma → Invoice / Credit Note.
+Reserved Shipments → **Enquiry screen** (Enquiry → Rates → Quotation → client confirmation) → **Job screen**, created at the confirmation (Shipment date → Booking → AWB → Documents (upload, merge, pre-alert to the shipper) → Departed → Shipment Tracking) → Proforma → Invoice / Credit Note.
 
 📘 **[User Guide](docs/USER_GUIDE.md)**: every screen, the full flow step by step, statuses, calculations, demo walkthroughs and FRD coverage.
 

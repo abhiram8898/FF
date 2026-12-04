@@ -311,7 +311,7 @@ export function matches(term: string, values: (string | number | undefined)[]) {
 /** Job stages after the AWB is executed and before the pre-alert goes to the shipper */
 export const DOCUMENT_STAGE_STATUSES: readonly JobStatus[] = ["AWB Executed, Pending Documents", "Documents Uploaded", "Pre-alert Pending"];
 
-/** Statuses reached once a Booking/Job exists */
+/** Statuses reached once a Booking/Job exists: from the client's confirmation of the quotation on */
 export const JOB_STAGE_STATUSES: readonly EnquiryStatus[] = JOB_STATUSES.filter((s) => s !== "Cancelled");
 
 /** From the client's confirmation onwards the enquiry is fixed: the quotation and booking are built on it */
@@ -333,7 +333,7 @@ export const CUSTOMER_TYPE_TONE: Record<CustomerType, string> = {
 };
 
 /** Enquiry statuses that count as converted into a booking */
-export const CONVERTED_STATUSES: readonly EnquiryStatus[] = ["Booking Confirmed", ...JOB_STAGE_STATUSES];
+export const CONVERTED_STATUSES: readonly EnquiryStatus[] = JOB_STAGE_STATUSES;
 
 /** Largest file whose content is kept (localStorage holds only a few MB in total) */
 export const MAX_KEPT_FILE = 1024 * 1024;
@@ -492,45 +492,38 @@ export function quoteTotals(q: Pick<Quotation, "lines" | "roe">) {
   };
 }
 
-/** Progress steps shown on the enquiry page (FRD: Add Enquiry → … → Complete) */
-export const STEPS = [
-  "Enquiry",
-  "Airline Rates",
-  "Quotation",
-  "Client Confirmation",
-  "Shipment Date",
-  "Booking",
-  "Job",
-  "AWB",
-  "Upload Documents",
-  "Merge Documents",
-  "Send Pre-alert",
-  "Complete",
-  "Shipment Tracking",
-] as const;
+/** The enquiry's tracker (Enquiry screen): from Add Enquiry to the client's confirmation of the quotation */
+export const ENQUIRY_STEPS = ["Enquiry", "Airline Rates", "Quotation", "Client Confirmation"] as const;
 
-const STEP_INDEX: Record<EnquiryStatus, number> = {
-  "New Enquiry": 1,
-  "Rate Requested": 1,
-  "Rate Received": 2,
-  "Quote Confirmation Pending": 3,
-  "Waiting for Shipment Date": 4,
-  "Booking in Progress": 5,
-  "Booking Confirmed": 6,
-  "AWB In Progress": 7,
-  "AWB Executed, Pending Documents": 8,
-  "Documents Uploaded": 9,
-  "Pre-alert Pending": 10,
-  "Booking Completed": 11,
-  Departed: 12,
-  "Cargo In Transit": 12,
+/** The job's tracker (Job screen): from the confirmed quotation to departure and tracking */
+export const JOB_STEPS = ["Job", "Shipment Date", "Booking", "AWB", "Upload Documents", "Merge Documents", "Send Pre-alert", "Complete", "Shipment Tracking"] as const;
+
+/**
+ * Index of the enquiry step in progress (earlier ones are complete); 4 once the quotation is confirmed, as the
+ * shipment then continues on the job. -1 when cancelled, lost or on hold.
+ */
+export function enquiryStep(status: EnquiryStatus) {
+  if (status === "Cancelled" || status === "Lost" || status === "On Hold") return -1;
+  return ({ "New Enquiry": 1, "Rate Requested": 1, "Rate Received": 2, "Quote Confirmation Pending": 3 } as Partial<Record<EnquiryStatus, number>>)[status] ?? ENQUIRY_STEPS.length;
+}
+
+const JOB_STEP_INDEX: Record<JobStatus, number> = {
+  "Waiting for Shipment Date": 1,
+  "Booking in Progress": 2,
+  "Booking Confirmed": 3,
+  "AWB In Progress": 3,
+  "AWB Executed, Pending Documents": 4,
+  "Documents Uploaded": 5,
+  "Pre-alert Pending": 6,
+  "Booking Completed": 7,
+  Departed: 8,
+  "Cargo In Transit": 8,
   "On Hold": -1,
   Cancelled: -1,
-  Lost: -1,
 };
 
-/** Index of the step in progress; earlier steps are complete. -1 when cancelled, lost or on hold. */
-export const currentStep = (status: EnquiryStatus) => STEP_INDEX[status];
+/** Index of the job step in progress; earlier steps are complete. -1 when cancelled or on hold. */
+export const jobStep = (status: JobStatus) => JOB_STEP_INDEX[status];
 
 // Few hues, each with one meaning: blue = new, amber = waiting on someone else,
 // violet = action needed from us, green = booked / done, red = closed

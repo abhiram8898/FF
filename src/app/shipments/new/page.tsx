@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { jobDraft, jobFromReservation, useLookups, useStore } from "@/lib/store";
 import { Card, Empty, PageHeader, linkCls } from "@/components/ui";
 import { BookingJobForm } from "@/components/BookingJobForm";
-import { WorkflowStepper, stageLinks } from "@/components/workflow";
+import { WorkflowStepper } from "@/components/workflow";
+import { JOB_STEPS } from "@/lib/utils";
 
 function NewBooking() {
   const router = useRouter();
@@ -41,7 +42,7 @@ function NewBooking() {
     <>
       <PageHeader back={{ href: "/shipments", label: "Job/Booking" }} title="Add Booking" subtitle={`From confirmed quotation ${q.ref}. Fields from the quotation can still be edited.`} />
       <Card className="mb-3" bodyClassName="px-2 py-3">
-        <WorkflowStepper status={enq.status} active={6} links={stageLinks(state, enq)} />
+        <WorkflowStepper steps={JOB_STEPS} active={0} />
       </Card>
       <BookingJobForm initial={jobDraft(state, enq, q)} draftKey={`job:new:quotation:${q.id}`} submitLabel="Create Job" onSubmit={(data, ref) => router.push(`/shipments/${actions.createJob(data, ref).id}`)} />
     </>
