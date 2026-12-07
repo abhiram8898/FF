@@ -31,6 +31,7 @@ import {
   Plane,
   Plus,
   ReceiptText,
+  RotateCcw,
   Send,
   SlidersHorizontal,
   Sun,
@@ -42,7 +43,7 @@ import { useAuth, type User } from "@/lib/auth";
 import { type ThemeMode, useTheme } from "@/lib/theme";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { PageLoader, Spinner } from "./ui";
+import { Button, Modal, PageLoader, Spinner } from "./ui";
 import { PageTransition } from "./PageTransition";
 
 type NavItem = {
@@ -132,8 +133,11 @@ const within = (pathname: string, href: string) =>
 
 function Shell({ user, children }: { user: User; children: React.ReactNode }) {
   const pathname = usePathname();
-  const { state } = useStore();
+  const router = useRouter();
+  const { state, actions } = useStore();
   const [menuOpen, setMenuOpen] = useState(false);
+  // "Reset demo data" in the sidebar: asks first, then reloads the demo data (handy for reviewers testing a release)
+  const [resetOpen, setResetOpen] = useState(false);
   const unread = state.inbox.filter((m) => !m.read).length;
 
   // List pages are one level deep (/enquiries, /awbs); forms and detail pages are deeper
@@ -316,6 +320,16 @@ function Shell({ user, children }: { user: User; children: React.ReactNode }) {
           </div>
         ))}
       </nav>
+      <div className="shrink-0 border-t border-white/10 px-2.5 py-2">
+        <button
+          type="button"
+          onClick={() => setResetOpen(true)}
+          className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[0.875rem] text-brand-100 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white"
+        >
+          <RotateCcw size={16} aria-hidden />
+          Reset demo data
+        </button>
+      </div>
     </>
   );
 
@@ -490,6 +504,34 @@ function Shell({ user, children }: { user: User; children: React.ReactNode }) {
       </div>
 
       {/* Phone and tablet shortcut to the most common action, on list pages only so it never covers a form */}
+      <Modal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        title="Reset demo data"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setResetOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                actions.reset();
+                setResetOpen(false);
+                setMenuOpen(false);
+                router.push("/");
+              }}
+            >
+              <RotateCcw size={15} aria-hidden /> Reset demo data
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">
+          All enquiries, quotations, jobs, reservations, AWBs, bills and settings in this browser go back to the demo data. Any changes made here will be lost.
+        </p>
+      </Modal>
+
       {showFab && (
         <Link
           href={NEW_ENQUIRY}
