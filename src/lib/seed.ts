@@ -854,6 +854,21 @@ export function createSeed(): State {
     ),
     reservation(5, { customerId: "cu-glt", pol: "COK", pod: "MCT", airlineId: "al-6e", status: "Booking In Progress", shipmentDate: monthDay(8), commodity: "Machinery Spares", packages: 6, grossWeight: 320 }),
     reservation(6, { customerId: "cu-glt", pol: "COK", pod: "DXB", airlineId: "al-ai", status: "Ready for Booking", shipmentDate: monthDay(16), commodity: "Spices", packages: 40, grossWeight: 600 }),
+    // A second booking for the same customer and day, added later on another airline: the planner shows both
+    reservation(12, {
+      customerId: "cu-glt",
+      pol: "COK",
+      pod: "DOH",
+      airlineId: "al-qr",
+      status: "Reserved",
+      shipmentDate: monthDay(16),
+      commodity: "Tea",
+      packages: 18,
+      grossWeight: 270,
+      createdAt: ago(3),
+      statusAt: ago(3),
+      history: [{ at: ago(3), by: "Admin User", action: "Reservation created" }],
+    }),
     reservation(7, { customerId: "cu-oce", pol: "COK", pod: "SIN", airlineId: "al-ai", status: "Reserved", shipmentDate: monthDay(4), commodity: "Electronics", packages: 10, grossWeight: 180 }),
     reservation(8, { customerId: "cu-oce", pol: "COK", pod: "DOH", airlineId: "al-qr", status: "On Hold", shipmentDate: monthDay(11), commodity: "Frozen Seafood", productType: "Perishable", packages: 30, grossWeight: 520, holdReason: "Awaiting shipper's export licence", heldFrom: "Reserved" }),
     reservation(9, { customerId: "cu-csf", pol: "COK", pod: "DXB", airlineId: "al-ek", status: "Booking Confirmed", shipmentDate: monthDay(14), commodity: "Frozen Seafood", productType: "Perishable", packages: 40, grossWeight: 800, flightNo: "EK 533" }),
@@ -915,6 +930,6 @@ export function createSeed(): State {
     ],
     audit: [],
     versions: [],
-    counters: { enquiry: 5, quote: 4, reservation: 11, job: 2, invoice: 1, proforma: 1, hawb: 0, creditNote: 0 },
+    counters: { enquiry: 5, quote: 4, reservation: 12, job: 2, invoice: 1, proforma: 1, hawb: 0, creditNote: 0 },
   };
 }

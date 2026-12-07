@@ -235,9 +235,6 @@ export default function QuotationsPage() {
                             // Item 6: asks first, then copies the enquiry and quotation
                             onSelect: () => setDuplicating(x),
                           },
-                          ...(x.status === "Booking Confirmed" && !e?.jobId
-                            ? [{ label: "Convert to Job", href: `/shipments/new?quotation=${x.id}` }]
-                            : []),
                         ]}
                       />
                     </td>
