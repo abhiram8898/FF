@@ -35,12 +35,12 @@ function NewBooking() {
     );
   }
   if (!q || !enq) {
-    return <Empty action={<Link href="/shipments" className={linkCls}>Back to Job/Booking</Link>}>Select a confirmed quotation from Job/Booking → Add Booking.</Empty>;
+    return <Empty action={<Link href="/shipments" className={linkCls}>Back to Jobs</Link>}>Select a confirmed quotation from Jobs → Add Booking.</Empty>;
   }
 
   return (
     <>
-      <PageHeader back={{ href: "/shipments", label: "Job/Booking" }} title="Add Booking" subtitle={`From confirmed quotation ${q.ref}. Fields from the quotation can still be edited.`} />
+      <PageHeader back={{ href: "/shipments", label: "Jobs" }} title="Add Booking" subtitle={`From confirmed quotation ${q.ref}. Fields from the quotation can still be edited.`} />
       <Card className="mb-3" bodyClassName="px-2 py-3">
         <WorkflowStepper steps={JOB_STEPS} active={0} />
       </Card>

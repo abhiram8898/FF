@@ -44,7 +44,6 @@ import {
   Select,
   linkCls,
 } from "@/components/ui";
-import { JobsTabs } from "@/components/JobsTabs";
 
 /** "2026-04" → "Apr 2026" */
 const fmtMonth = (v: string) =>
@@ -232,8 +231,6 @@ export default function BookingJobPage() {
           </Button>
         }
       />
-
-      <JobsTabs />
 
       <KpiFilters
         cols={4}

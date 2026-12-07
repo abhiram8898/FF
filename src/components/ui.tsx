@@ -593,7 +593,7 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readon
   );
 }
 
-/** Tabs that are separate routes, e.g. Jobs → Enquiries | Quotations | Job/Booking */
+/** Tabs that are separate routes, e.g. Enquiries → Enquiries | Quotations */
 export function LinkTabs({ tabs, label }: { tabs: { href: string; label: string; count?: number }[]; label: string }) {
   const pathname = usePathname();
   return (

@@ -39,7 +39,7 @@ import {
   linkCls,
 } from "@/components/ui";
 import { ChangeStatusModal } from "@/components/workflow";
-import { JobsTabs } from "@/components/JobsTabs";
+import { EnquiryTabs } from "@/components/EnquiryTabs";
 
 function Enquiries() {
   const { state } = useStore();
@@ -96,8 +96,8 @@ function Enquiries() {
   return (
     <>
       <PageHeader
-        title="Jobs"
-        subtitle="From enquiry to job in one place: enquiries, quotations and bookings"
+        title="Enquiries"
+        subtitle="Add Enquiry → Rate request → Send Quotation → Change Quotation Status. Once the client confirms, the job continues on the Jobs screen."
         actions={
           <>
             <LinkButton href="/enquiries/new">
@@ -110,7 +110,7 @@ function Enquiries() {
         }
       />
 
-      <JobsTabs />
+      <EnquiryTabs />
 
       <KpiFilters cols={6} rows={state.enquiries} kpis={KPIS} active={kpi} onChange={setKpi} />
 

@@ -130,9 +130,9 @@ const DEFAULT_SETTINGS: Settings = {
   ],
   roles: [
     { id: "ro-admin", name: "Admin", description: "Full access to every screen and branch", branches: [], access: allAccess(SCREENS) },
-    { id: "ro-sales", name: "Sales", description: "Enquiries, quotations and customers", branches: [], access: allAccess(["Dashboard", "Mail Box", "Reserved Shipments", "Jobs", "Stakeholders"]) },
-    { id: "ro-pricing", name: "Pricing", description: "Rates and quotations", branches: [], access: { ...allAccess(["Dashboard", "Mail Box", "Jobs", "Airline & Rates"]), Stakeholders: { view: true, actions: false, edit: false } } },
-    { id: "ro-ops", name: "Operations", description: "Bookings, AWB and documents", branches: ["Kochi"], access: allAccess(["Dashboard", "Mail Box", "Reserved Shipments", "Jobs", "Airway Bills", "Documents", "Customer Invoice"]) },
+    { id: "ro-sales", name: "Sales", description: "Enquiries, quotations and customers", branches: [], access: allAccess(["Dashboard", "Mail Box", "Reserved Shipments", "Enquiries", "Jobs", "Stakeholders"]) },
+    { id: "ro-pricing", name: "Pricing", description: "Rates and quotations", branches: [], access: { ...allAccess(["Dashboard", "Mail Box", "Enquiries", "Jobs", "Airline & Rates"]), Stakeholders: { view: true, actions: false, edit: false } } },
+    { id: "ro-ops", name: "Operations", description: "Bookings, AWB and documents", branches: ["Kochi"], access: allAccess(["Dashboard", "Mail Box", "Reserved Shipments", "Enquiries", "Jobs", "Airway Bills", "Documents", "Customer Invoice"]) },
     { id: "ro-accounts", name: "Accounts", description: "Billing and credit notes", branches: [], access: allAccess(["Dashboard", "Debit Note", "Credit Note", "Agency Service Charges", "Customer Invoice"]) },
   ],
   users: [],

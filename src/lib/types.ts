@@ -898,6 +898,7 @@ export const SCREENS = [
   "Dashboard",
   "Mail Box",
   "Reserved Shipments",
+  "Enquiries",
   "Jobs",
   "Airway Bills",
   "Documents",

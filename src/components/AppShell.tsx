@@ -12,6 +12,7 @@ import {
   CalendarDays,
   CalendarRange,
   ChevronDown,
+  ClipboardList,
   Coins,
   FilePen,
   FileMinus,
@@ -108,11 +109,14 @@ const NEW_ENQUIRY = "/enquiries/new";
 // Header tabs: top-level sections. `match` lists the other paths that belong to a section.
 const TABS = [
   { href: "/reservations", label: "Reserved Shipments", match: [] },
+  // Enquiry and Job are separate screens: the enquiry runs to the client's decision on the quotation,
+  // the job takes over from there (shipment date onwards)
   {
     href: "/enquiries",
-    label: "Jobs",
-    match: ["/quotations", "/shipments", "/rate-requests", "/follow-ups"],
+    label: "Enquiries",
+    match: ["/quotations", "/rate-requests", "/follow-ups"],
   },
+  { href: "/shipments", label: "Jobs", match: [] },
   { href: "/awbs", label: "Airway Bills", match: [] },
   { href: "/documents", label: "Documents", match: [] },
   { href: "/invoices", label: "Customer Invoice", match: [] },
@@ -178,7 +182,8 @@ function Shell({ user, children }: { user: User; children: React.ReactNode }) {
           icon: CalendarRange,
         },
         { href: "/planned-shipments", label: "Planned Shipments", icon: CalendarDays },
-        { href: "/enquiries", label: "Jobs", icon: Package },
+        { href: "/enquiries", label: "Enquiries", icon: ClipboardList },
+        { href: "/shipments", label: "Jobs", icon: Package },
         { href: "/awbs", label: "Airway Bills", icon: Plane },
         { href: "/billing", label: "Billing", icon: Wallet },
         { href: "/documents", label: "Documents", icon: FileStack },
@@ -249,7 +254,6 @@ function Shell({ user, children }: { user: User; children: React.ReactNode }) {
       return [
         "/enquiries",
         "/quotations",
-        "/shipments",
         "/rate-requests",
         "/follow-ups",
       ].some((h) => within(pathname, h));

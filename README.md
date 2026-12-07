@@ -31,7 +31,8 @@ Use **Reset demo data** in the sidebar to start over.
 | `src/lib/utils.ts` | Refs, chargeable weight, slab rates, quote and bill totals (IGST / CGST+SGST), workflow steps, dashboard slides, status tones |
 | `src/components/AppShell.tsx` | Left-hand menu as in the FRD: Dashboard, Mail Box, Transactions, Finance / Billing, Master Data, Settings |
 | `src/app/reservations`, `components/reservation.tsx` | Shipment Planner (customers × calendar, month / week / list), reservation form (sections 1–6, recurring series), reschedule / hold / cancel, carrier booking, Activate Job |
-| `src/app/enquiries`, `quotations`, `shipments` | Jobs: Tab 1 Enquiries, Tab 2 Quotations, Tab 3 Job/Booking (`components/JobsTabs.tsx`) |
+| `src/app/enquiries`, `quotations` | Enquiries screen: tabs Enquiries and Quotations (`components/EnquiryTabs.tsx`) |
+| `src/app/shipments` | Jobs screen: the job register and job page, separate from the enquiry |
 | `src/components/EnquiryForm.tsx`, `workflow.tsx` | Add Enquiry (connections, chargeable weight), Compare Available Rate, Save & Forward / Send Rate Request, Update Rate |
 | `src/components/BookingJobForm.tsx`, `jobflow.tsx` | Job fields A–FF (On behalf of branch, cargo dimension rows); job Next action (Execute AWB → Upload Documents → Merge → Send Pre-alert to Shipper → Departed → Tracking), document upload / merge (pdf-lib) / pre-alert, Notify Customer |
 | `src/components/shipmentdocs.tsx` | Booking-stage documents (upload, view, send) and Shipment Tracking screenshots |

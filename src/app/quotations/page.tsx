@@ -56,7 +56,7 @@ import {
   takeActionHref,
 } from "@/components/quotation";
 import { RouteCell } from "@/components/workflow";
-import { JobsTabs } from "@/components/JobsTabs";
+import { EnquiryTabs } from "@/components/EnquiryTabs";
 
 export default function QuotationsPage() {
   const router = useRouter();
@@ -114,7 +114,7 @@ export default function QuotationsPage() {
   return (
     <>
       <PageHeader
-        title="Jobs"
+        title="Enquiries"
         subtitle="Create, preview and send freight quotations; revise or duplicate them for similar shipments"
         actions={
           <Button onClick={() => setPicking(true)}>
@@ -123,7 +123,7 @@ export default function QuotationsPage() {
         }
       />
 
-      <JobsTabs />
+      <EnquiryTabs />
 
       <KpiFilters cols={5} rows={state.quotations} kpis={KPIS} active={kpi} onChange={setKpi} />
 

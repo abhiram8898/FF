@@ -142,9 +142,9 @@ The menu follows the FRD:
 | | **Dashboard** | Slides A–F, recent enquiries, mails needing action |
 | | **Mail Box** | Inbox (customer enquiries and airline replies) and Sent. The yellow badge shows unread mails. |
 | | **Client Notifications** | Log of WhatsApp / email updates sent to clients |
-| **Jobs** | **Enquiries** | All enquiries |
-| | **Quotations** | All quotations, with KPI cards |
-| | **Shipments** | Jobs converted from confirmed quotations, and their AWBs |
+| **Enquiries** | **Enquiries** tab | All enquiries: Add Enquiry → Rate request → Send Quotation → Change Quotation Status |
+| | **Quotations** tab | All quotations, with KPI cards |
+| **Jobs** | **Jobs** | A separate screen: the jobs created when the client confirms a quotation (and from reservations). Shipment date, booking, AWB, documents and tracking are done here. |
 | **Masters** | **Customers** | Shippers / consignees |
 | | **Agents** | Forwarders, overseas agents, CHA, transporters |
 | | **Airlines** | Airline emails, AWB prefix, airports served |
@@ -717,7 +717,7 @@ Click **Reset demo data** first.
 
 | FRD item | Where |
 |---|---|
-| Menu: Dashboard, Mail Box, Jobs (Enquiry, Quotation, Shipments), Masters, Settings | Left menu ([3](#3-menu-and-navigation)) |
+| Menu: Dashboard, Mail Box, Enquiries (Enquiry, Quotation), Jobs, Masters, Settings | Left menu ([3](#3-menu-and-navigation)) |
 | Dashboard slides A–F, clickable | Dashboard ([4](#4-dashboard)) |
 | Indication of previous shipments to the same destination | Route insights ([5.2](#52-add-the-enquiry)) |
 | Enquiry list columns incl. Status Date, Laps, View/Edit/Change Status | Enquiries ([7](#7-lists-enquiries-quotations-shipments)) |

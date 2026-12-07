@@ -23,7 +23,7 @@ function ShipmentPageInner() {
   const j = job(id);
   if (!j) {
     return (
-      <Empty action={<Link href="/shipments" className={linkCls}>Back to Job/Booking</Link>}>
+      <Empty action={<Link href="/shipments" className={linkCls}>Back to Jobs</Link>}>
         This booking doesn&apos;t exist. It may have been removed when the demo data was reset.
       </Empty>
     );
@@ -57,7 +57,7 @@ function ShipmentView({ job, openAwb, openBooking }: { job: Job; openAwb: boolea
   return (
     <>
       <PageHeader
-        back={{ href: "/shipments", label: "Job/Booking" }}
+        back={{ href: "/shipments", label: "Jobs" }}
         title={
           <span className="flex flex-wrap items-center gap-3">
             <span className="font-mono">{job.ref}</span> <StatusBadge status={job.status} />
